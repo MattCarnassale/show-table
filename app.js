@@ -15,7 +15,7 @@ const options = (list, now) => list.map(o => `<option${o === now ? ' selected' :
 const plural = (n, w) => `${n.toLocaleString('en-US')} ${w}${n === 1 ? '' : 's'}`;
 
 const PRICE_FILE = 'prices.74c4e49608.bin', SCAN_FILE = 'scan.01a752ed34.bin';
-const START = { offerPct: 60, floorPct: 85, feePct: 2.6, feeFixed: .15 };
+const START = { offerPct: 60, floorPct: 85, feePct: 2.6, feeFixed: .15, lists: [] };
 let set = { ...START, ...local.get('set', {}) }, tab = local.get('tab', 'sell'), cat = null, meta = null, priceState = 'loading', sheet = null, fresh = null;
 let cart = local.get('cart', { lines: [], agreed: '' }), finds = { sell: '', stock: '' }, shown = 60;
 const phone = /iPhone|iPod|iPad/.test(navigator.userAgent), installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
@@ -164,15 +164,87 @@ function deleteOffer(id) {
 }
 
 /* ---------- stock ---------- */
+const NOFILTER = { sort: 'new', cond: '', set: '', kind: '', min: '', max: '', nocost: false };
+const SORTS = { new: 'Newest first', high: 'Highest value', low: 'Lowest value', gain: 'Biggest gain', loss: 'Biggest loss', name: 'Name', set: 'Set' }, KINDS = { raw: 'Ungraded cards', graded: 'Graded cards', sealed: 'Sealed products' };
+let filter = { ...NOFILTER }, inList = local.get('list', 'all'), picked = null;      // picked: ids ticked while selecting, or null
+const listOf = id => set.lists.find(l => l.id === id), listsOn = it => (it.lists || []).map(listOf).filter(Boolean);
+const saveSet = () => local.set('set', set) && (local.set('changes', local.get('changes', 0) + 1), true);
+const filters = () => ['cond', 'set', 'min', 'max', 'kind'].filter(k => !blank(filter[k])).length + (filter.nocost ? 1 : 0);
+const kindOf = it => cardOf(it)?.sealed ? 'sealed' : /^PSA|^Other grade/.test(it.cond) ? 'graded' : 'raw';
+function stockShown() {
+  const min = amount(filter.min), max = amount(filter.max), gain = it => { const v = valueOf(it); return v == null || it.cost == null ? null : v - it.cost; };
+  const l = inStock(finds.stock).filter(it => (inList === 'all' || (inList === 'star' ? it.star : it.lists?.includes(inList))) && (!filter.cond || it.cond === filter.cond) && (!filter.set || it.set === filter.set) && (!filter.kind || kindOf(it) === filter.kind)
+    && (min == null || (valueOf(it) ?? -1) >= min) && (max == null || (valueOf(it) ?? Infinity) <= max) && (!filter.nocost || it.cost == null));
+  const by = (f, up) => (a, b) => { const x = f(a), y = f(b); return x == null ? (y == null ? 0 : 1) : y == null ? -1 : up ? x - y : y - x; }, text = k => (a, b) => String(a[k] || '').localeCompare(String(b[k] || '')) || a.name.localeCompare(b.name);
+  return l.sort({ new: by(i => i.at || 0), high: by(valueOf), low: by(valueOf, true), gain: by(gain), loss: by(gain, true), name: text('name'), set: text('set') }[filter.sort]);
+}
 function viewStock() {
-  return `<button class="go big wide" data-act="scan-stock">Scan a card</button><div class="acts"><button data-act="add-card">Add by name or number</button></div><section style="margin-top:14px"><label class="lab" for="find-stock">Search your stock<input id="find-stock" type="search" autocomplete="off" autocorrect="off" placeholder="Name, set, number or box" value="${esc(finds.stock)}"></label><p class="q" id="stock-n" style="margin:8px 0"></p><ul class="rows" id="stock-list"></ul></section>`;
+  if (!['all', 'star'].includes(inList) && !listOf(inList)) inList = 'all';
+  const chip = (id, t) => `<button data-act="list" data-id="${esc(id)}" aria-pressed="${inList === id}">${esc(t)}</button>`, own = listOf(inList), n = filters();
+  return `<button class="go big wide" data-act="scan-stock">Scan a card</button><div class="acts"><button data-act="add-card">Add by name or number</button></div>
+    <div class="chips scroll" role="group" aria-label="Stock lists">${chip('all', 'All stock')}${chip('star', '★ Starred')}${set.lists.map(l => chip(l.id, l.name)).join('')}<button data-act="new-list">+ New list</button></div>
+    ${own ? `<p class="q" style="margin:0 0 6px">Cards you add now go in ${esc(own.name)}.</p><div class="acts" style="margin:0 0 12px"><button data-act="edit-list">Rename list</button><button data-act="del-list">Delete list</button></div>` : ''}
+    <label class="lab" for="find-stock">Search your stock<input id="find-stock" type="search" autocomplete="off" autocorrect="off" placeholder="Name, set, number or box" value="${esc(finds.stock)}"></label>
+    <div class="acts" style="margin-top:8px"><button data-act="filter">Filter and sort${n ? ` (${n})` : ''}</button>${n ? '<button data-act="clear-filter">Clear filters</button>' : ''}<button data-act="select">${picked ? 'Stop selecting' : 'Select'}</button></div>
+    <div id="pickbar"></div><p class="q" id="stock-n" style="margin:10px 0 8px"></p><ul class="rows" id="stock-list"></ul>`;
 }
 function drawStockList() {
-  const l = inStock(finds.stock).sort((a, b) => (b.at || 0) - (a.at || 0)), n = l.reduce((s, i) => s + i.qty, 0);
+  const l = stockShown(), n = l.reduce((s, i) => s + i.qty, 0);
+  if (picked) picked = new Set([...picked].filter(id => D.items.some(i => i.id === id)));
+  $('pickbar').innerHTML = !picked ? '' : `<div class="box pick"><b>${plural(picked.size, 'entry').replace('entrys', 'entries')} selected</b><div class="acts"><button data-act="pick-all">Select all ${l.length}</button><button data-act="pick-list"${picked.size ? '' : ' disabled'}>Add to list</button>${listOf(inList) ? `<button data-act="pick-off"${picked.size ? '' : ' disabled'}>Remove from this list</button>` : ''}<button data-act="pick-star"${picked.size ? '' : ' disabled'}>Star</button></div></div>`;
   $('stock-n').textContent = D.items.length ? `${plural(n, 'card')}, ${money(l.reduce((s, i) => s + (valueOf(i) || 0) * i.qty, 0))} at market value` : 'Nothing in stock yet.';
-  $('stock-list').innerHTML = l.slice(0, shown).map(it => { const f = low(it), v = valueOf(it); return `<li><div class="with">${pic(cardOf(it))}<div><button class="name" data-act="edit" data-id="${esc(it.id)}">${esc(it.name)}</button><p>${esc(about(it))}</p><p>${it.qty} in stock${it.loc ? ', ' + esc(it.loc) : ''}</p></div></div><div class="amt"><b>${money(v)}</b><small>Lowest ${f.v == null ? 'not set' : money(f.v)}</small><small>${it.cost == null ? 'No cost' : 'Paid ' + money(it.cost)}</small></div></li>`; }).join('')
-    + (l.length > shown ? '<li><button class="full" data-act="more">Show more</button></li>' : '');
+  $('stock-list').innerHTML = l.slice(0, shown).map(it => { const f = low(it), v = valueOf(it), id = esc(it.id), on = listsOn(it).filter(x => x.id !== inList).map(x => x.name).join(', ');
+    return `<li class="sw" data-row="${id}"><div class="under" inert><button data-act="star" data-id="${id}">${it.star ? 'Unstar' : 'Star'}</button><button data-act="del-row" data-id="${id}" class="del">Delete</button></div>
+      <div class="face"><div class="with">${picked ? `<input type="checkbox" data-pick="${id}" aria-label="Select ${esc(it.name)}"${picked.has(it.id) ? ' checked' : ''}>` : ''}${pic(cardOf(it))}<div><button class="name" data-act="edit" data-id="${id}">${it.star ? '<span class="star" role="img" aria-label="Starred">★</span> ' : ''}${esc(it.name)}</button><p>${esc(about(it))}</p><p>${it.qty} in stock${it.loc ? ', ' + esc(it.loc) : ''}</p>${on ? `<p>In ${esc(on)}</p>` : ''}</div></div>
+      <div class="amt"><b>${money(v)}</b><small>Lowest ${f.v == null ? 'not set' : money(f.v)}</small><small>${it.cost == null ? 'No cost' : 'Paid ' + money(it.cost)}</small></div></div></li>`; }).join('')
+    + (l.length > shown ? '<li><button class="full" data-act="more">Show more</button></li>' : '') || (D.items.length ? '<li><p class="full">No cards here. Try another list, or clear the search and filters.</p></li>' : '');
 }
+const pickOne = (k, t, o, v, none) => `<label class="full">${t}<select data-f="${k}"><option value="">${none}</option>${Object.entries(o).map(([a, b]) => `<option value="${esc(a)}"${a === v ? ' selected' : ''}>${esc(b)}</option>`).join('')}</select></label>`;
+function filterSheet(f) {
+  const same = l => Object.fromEntries([...new Set(l)].filter(Boolean).sort().map(x => [x, x]));
+  return head('Filter and sort') + `<div class="form"><label class="full">Sort by<select data-f="sort">${Object.entries(SORTS).map(([k, t]) => `<option value="${k}"${k === f.sort ? ' selected' : ''}>${t}</option>`).join('')}</select></label>
+    ${pickOne('kind', 'Type', KINDS, f.kind, 'Everything')}${pickOne('set', 'Set', same(D.items.map(i => i.set)), f.set, 'Any set')}${pickOne('cond', 'Condition', Object.fromEntries(CONDITIONS.map(c => [c, c])), f.cond, 'Any condition')}${field('min', 'Value from', f.min)}${field('max', 'Value up to', f.max)}
+    <label class="full check"><input type="checkbox" data-f="nocost"${f.nocost ? ' checked' : ''}>Only cards with no cost entered</label></div><p class="bad" id="bad" hidden></p><div class="acts"><button class="go big" data-act="use-filter">Show cards</button><button data-act="clear-filter">Clear filters</button></div>`;
+}
+const listSheet = f => head(f.id ? 'Rename list' : 'New list') + `<div class="form"><label class="full">List name<input data-f="name" autocomplete="off" maxlength="40" placeholder="Show binder" value="${esc(f.name)}"></label></div>${f.cards ? `<p class="q" style="margin-top:10px">${f.cards.length} selected will go in it.</p>` : ''}<p class="bad" id="bad" hidden></p><div class="acts"><button class="go big" data-act="save-list">Save</button></div>`;
+const intoSheet = f => head('Add to which list?') + `<div class="acts" style="flex-direction:column">${set.lists.map(l => `<button class="big" data-act="into" data-id="${esc(l.id)}">${esc(l.name)}</button>`).join('')}<button data-act="new-list">+ New list</button></div>`;
+async function putInList(id, ids) {
+  const old = D.items.filter(i => ids.includes(i.id) && !i.lists?.includes(id));
+  if (!old.length || await save(old.map(i => ['put', 'items', { ...i, lists: [...(i.lists || []), id] }]))) { picked = null; closeSheet(); draw(); say(`${ids.length} in ${listOf(id).name}.`); }
+}
+function saveList() {
+  const f = sheet.f, name = f.name.trim(); if (!name) return complain('Give the list a name.');
+  if (set.lists.some(l => l.id !== f.id && l.name.toLowerCase() === name.toLowerCase())) return complain('You already have a list with that name.');
+  const id = f.id || Data.id(), was = set; set = { ...set, lists: f.id ? set.lists.map(l => l.id === id ? { ...l, name } : l) : [...set.lists, { id, name }] };
+  if (!saveSet()) { set = was; return complain('Not saved. Your phone may be out of space.'); }
+  if (f.back) { f.back.f.lists = [...(f.back.f.lists || []), id]; return openSheet('item', f.back.f, f.back.back); }
+  if (f.cards) return putInList(id, f.cards);
+  inList = id; local.set('list', id); closeSheet(); draw(); say(f.id ? 'Renamed.' : `${name} created.`);
+}
+function deleteList() {
+  const l = listOf(inList), n = D.items.filter(i => i.lists?.includes(l.id)).length;
+  ask(`Delete ${l.name}?`, n ? 'The cards in it stay in your stock.' : 'It has no cards.', 'Delete list', () => {
+    const at = set.lists.indexOf(l); set = { ...set, lists: set.lists.filter(x => x !== l) }; saveSet(); inList = 'all'; local.set('list', inList); draw();
+    say(`${l.name} deleted.`, () => { set = { ...set, lists: [...set.lists.slice(0, at), l, ...set.lists.slice(at)] }; saveSet(); inList = l.id; local.set('list', inList); draw(); }); });
+}
+function removeItem(id) { const it = D.items.find(x => x.id === id); if (it) save([['del', 'items', id]], `${it.qty > 1 ? `All ${it.qty} of ${it.name}` : it.name} deleted.`, () => save([['put', 'items', it]], 'Put back.')); }
+
+/* swipe a stock row left to uncover Star and Delete */
+let drag = null, opened = null, slid = 0;
+const slide = (row, x) => { row.querySelector('.face').style.transform = x ? `translateX(${x}px)` : ''; row.querySelector('.under').inert = x === 0; };
+function shutRow() { if (opened?.isConnected) { opened.classList.remove('drag'); slide(opened, 0); } opened = null; }
+document.addEventListener('pointerdown', e => {
+  const row = e.target.closest?.('.sw'); if (opened && row !== opened) shutRow();
+  if (!row || picked || (e.pointerType === 'mouse' && e.button)) return; if (e.target.closest('.under')) return;
+  drag = { row, x: e.clientX, y: e.clientY, from: opened === row ? -row.querySelector('.under').offsetWidth : 0, on: false, id: e.pointerId };
+});
+document.addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.id) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (!drag.on) { if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { drag = null; return; } if (Math.abs(dx) < 10) return; drag.on = true; drag.row.classList.add('drag'); }
+  const w = drag.row.querySelector('.under').offsetWidth; drag.at = Math.max(-w - 24, Math.min(0, drag.from + dx)); slide(drag.row, drag.at);
+});
+const drop = e => { if (!drag || e.pointerId !== drag.id) return; const { row, on, at, from } = drag; drag = null; if (!on) return; slid = Date.now(); row.classList.remove('drag'); const w = row.querySelector('.under').offsetWidth, open = e.type === 'pointerup' && (from ? at < -w * .7 : at < -w * .3); slide(row, open ? -w : 0); opened = open ? row : null; };
+document.addEventListener('pointerup', drop); document.addEventListener('pointercancel', drop);
 const field = (k, t, v, cls = '', ph = '') => `<label class="${cls}">${esc(t)}<input data-f="${k}" inputmode="decimal" autocomplete="off" placeholder="${esc(ph)}" value="${esc(v)}"></label>`;
 function versions(c, now) { const have = c ? c.vars.map(v => v.label) : [], rest = ['Normal', 'Holo', 'Reverse holo', '1st Edition', 'Stamped promo'].filter(l => !have.includes(l)); if (now && !have.includes(now) && !rest.includes(now)) rest.unshift(now);
   return (c ? '' : '<option value="">Not set</option>') + (c ? c.vars.map(v => `<option value="${esc(v.label)}"${v.label === now ? ' selected' : ''}>${esc(v.label)}, ${money(v.price)}</option>`).join('') : '') + (c?.sealed ? '' : options(rest, now)); }
@@ -184,6 +256,7 @@ function itemSheet(f) {
     <label>How many<input data-f="qty" type="number" inputmode="numeric" min="1" value="${esc(f.qty)}"></label>
     ${field('cost', 'You paid, each', f.cost == null ? '' : typeof f.cost === 'number' ? f.cost.toFixed(2) : f.cost)}${field('ask', 'Price you ask', f.ask)}${field('floor', 'Lowest you\'ll take', f.floor)}${field('manual', 'Your own market value', f.manual)}
     <label class="full">Box or binder<input data-f="loc" autocomplete="off" value="${esc(f.loc)}"></label><label class="full">Note<textarea data-f="note">${esc(f.note)}</textarea></label></div>
+    <div class="lab" style="margin-top:10px">Star and lists<div class="chips"><button data-act="f-star" aria-pressed="${!!f.star}">★ Star</button>${set.lists.map(l => `<button data-act="f-list" data-id="${esc(l.id)}" aria-pressed="${!!f.lists?.includes(l.id)}">${esc(l.name)}</button>`).join('')}<button data-act="new-list">+ New list</button></div></div>
     <p class="q" id="item-sum" style="margin-top:10px"></p><p class="bad" id="bad" hidden></p><div class="acts"><button class="go big" data-act="save-item">${f.id ? 'Save' : 'Add to stock'}</button>${f.id ? '<button data-act="del-item">Delete</button>' : ''}</div>`;
 }
 function itemSum() { const f = sheet.f, el = $('item-sum'); if (!el) return; const t = { ...f, cost: amount(f.cost), floor: amount(f.floor), manual: amount(f.manual) }, v = valueOf(t), l = low(t);
@@ -209,7 +282,7 @@ function drawHits() { $('hits').innerHTML = hitRows(lookup(sheet.f.q)) || (cat &
 function pick(card) {
   const { to, back } = sheet.f, scan = sheet.kind === 'scan';
   if (to === 'offer') { const same = back.cards.find(c => c.cid && c.cid === card.cid && c.fin === card.fin && c.cond === card.cond); if (same) same.qty++; else back.cards.push({ ...card, qty: 1 }); if (!scan) return openSheet('offer', back); openSheet('scan', { to, back }); return say(`${card.name} added to the offer.`); }
-  openSheet('item', { ...card, qty: 1, cost: '', ask: '', floor: '', manual: '', loc: local.get('loc', ''), note: '' }, scan ? 'scan' : 'find');
+  openSheet('item', { ...card, qty: 1, cost: '', ask: '', floor: '', manual: '', loc: local.get('loc', ''), note: '', star: false, lists: listOf(inList) ? [inList] : [] }, scan ? 'scan' : 'find');
 }
 
 /* ---------- scanning ---------- */
@@ -296,7 +369,7 @@ async function restore(file) {
 }
 function csv(k) {
   const cell = v => { let s = String(v ?? ''); if (typeof v !== 'number' && /^[=+\-@\t]/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }, r = n => n == null ? '' : L.round(n), name = id => D.shows.find(s => s.id === id)?.name || '';
-  const T = { stock: [['Card', 'Set', 'Number', 'Version', 'Condition', 'Quantity', 'Paid each', 'Value each', 'Asking', 'Lowest', 'Box or binder', 'Bought from', 'Bought on', 'Note'], D.items.map(i => [i.name, i.set, i.num ? '#' + i.num : '', i.fin, i.cond, i.qty, r(i.cost), r(valueOf(i)), r(i.ask), r(low(i).v), i.loc, i.src, i.got, i.note])],
+  const T = { stock: [['Card', 'Set', 'Number', 'Version', 'Condition', 'Quantity', 'Paid each', 'Value each', 'Asking', 'Lowest', 'Box or binder', 'Bought from', 'Bought on', 'Note', 'Starred', 'Lists'], D.items.map(i => [i.name, i.set, i.num ? '#' + i.num : '', i.fin, i.cond, i.qty, r(i.cost), r(valueOf(i)), r(i.ask), r(low(i).v), i.loc, i.src, i.got, i.note, i.star ? 'Yes' : '', listsOn(i).map(l => l.name).join('; ')])],
     sales: [['Date', 'Show', 'Card', 'Details', 'Quantity', 'Taken', 'Paid each', 'Paid by', 'Card fee for whole sale'], D.sales.flatMap(s => s.lines.map((l, i) => [s.date, name(s.show), l.name, l.about, l.qty, l.amt, r(l.cost), s.pay, i ? '' : s.fee]))],
     offers: [['Date', 'Show', 'Where', 'Label', 'Market value', 'Asked', 'Your offer', 'Answer', 'Paid', 'Reason', 'Note'], D.offers.map(o => [o.date, name(o.show), o.where, o.who, r(o.value), r(o.ask), r(o.offer), RESULT[o.result], r(o.paid), o.why, o.note])] }[k];
   give(`${k}-${day()}.csv`, '\ufeff' + [T[0], ...T[1]].map(x => x.map(cell).join(',')).join('\r\n'), 'text/csv');
@@ -307,7 +380,7 @@ const head = (t, s) => `<div class="dh"><div><h2 id="dlg-title">${esc(t)}</h2>${
 const looseSheet = f => head('Sell something not in stock') + `<div class="form"><label class="full">What is it?<input data-f="name" autocomplete="off" value="${esc(f.name)}"></label>${field('price', 'Price', f.price)}${field('cost', 'You paid, if you know', f.cost)}</div><p class="bad" id="bad" hidden></p><div class="acts"><button class="go big" data-act="save-loose">Add to sale</button></div>`;
 const askSheet = f => head(f.title) + `<p>${esc(f.text)}</p><div class="acts"><button class="go big" data-act="yes">${esc(f.yes)}</button><button data-act="close">Cancel</button></div>`;
 const pastSheet = f => { const s = D.shows.find(x => x.id === f.id); return s ? head(s.name, nice(s.date)) + showBox(s) + `<div class="acts" style="margin-bottom:16px"><button data-act="edit-show" data-id="${esc(s.id)}">Edit fee and costs</button>${showNow() ? '' : `<button data-act="reopen" data-id="${esc(s.id)}">Reopen</button>`}</div><ul class="rows">${salesOf(s).sort((a, b) => b.at - a.at).map(saleRow).join('')}</ul>` : ''; };
-const SHEETS = { offer: offerSheet, item: itemSheet, find: findSheet, show: showSheet, loose: looseSheet, ask: askSheet, past: pastSheet, scan: scanSheet };
+const SHEETS = { offer: offerSheet, item: itemSheet, find: findSheet, show: showSheet, loose: looseSheet, ask: askSheet, past: pastSheet, scan: scanSheet, filter: filterSheet, list: listSheet, into: intoSheet };
 function openSheet(kind, f, back) { stopCamera(); sheet = { kind, f, back }; drawSheet(); if (!$('dlg').open) $('dlg').showModal(); $('dlg').scrollTop = 0; if (kind === 'find') $('q').focus(); if (kind === 'scan' && !f.ids) runScan(); }
 function drawSheet() { const y = $('dlg').scrollTop; document.body.append($('toast')); $('dlg').innerHTML = SHEETS[sheet.kind](sheet.f); if (sheet.kind === 'offer') offerSum(); if (sheet.kind === 'item') itemSum(); if (sheet.kind === 'find') drawHits(); $('dlg').scrollTop = y; }
 const closeSheet = () => { $('dlg').close(); };
@@ -332,11 +405,11 @@ function draw() {
   if (tab === 'sell') { drawSellHits(); drawSum(); } if (tab === 'stock') drawStockList(); if (focus) $(focus)?.focus();
   if (sheet?.kind === 'past') drawSheet();
 }
-function go(t) { tab = t; local.set('tab', t); shown = 60; draw(); scrollTo(0, 0); }
+function go(t) { tab = t; picked = null; local.set('tab', t); shown = 60; draw(); scrollTo(0, 0); }
 
 /* ---------- presses ---------- */
 const ACTS = {
-  close() { const f = sheet?.f; if (f?.to === 'offer' || sheet?.kind === 'own') return openSheet('offer', f.back); closeSheet(); }, more() { shown += 60; draw(); },
+  close() { const f = sheet?.f; if (sheet?.kind === 'list' && f.back) return openSheet('item', f.back.f, f.back.back); if (f?.to === 'offer' || sheet?.kind === 'own') return openSheet('offer', f.back); closeSheet(); }, more() { shown += 60; draw(); },
   cart: b => addToCart(D.items.find(x => x.id === b.dataset.id)),
   uncart(b) { cart.lines.splice(+b.dataset.i, 1); cart.agreed = ''; keepCart(); draw(); },
   less(b) { const l = cart.lines[+b.dataset.i]; if (l.qty > 1) l.qty--; else cart.lines.splice(+b.dataset.i, 1); cart.agreed = ''; keepCart(); draw(); },
@@ -362,7 +435,18 @@ const ACTS = {
   'save-own'() { const f = sheet.f, v = amount(f.value); if (blank(f.name)) return complain('Enter the card name.'); if (v == null) return complain('Enter its market value, such as 25.'); f.back.cards.push({ cid: '', name: f.name.trim(), num: '', set: '', fin: '', cond: 'Near Mint', manual: v, qty: 1 }); openSheet('offer', f.back); },
   edit(b) { const it = D.items.find(x => x.id === b.dataset.id); if (it) openSheet('item', { ...it, ask: it.ask ?? '', floor: it.floor ?? '', manual: it.manual ?? '' }); },
   'save-item': saveItem,
-  'del-item'() { const it = D.items.find(x => x.id === sheet.f.id); closeSheet(); if (it) save([['del', 'items', it.id]], `${it.name} deleted.`, () => save([['put', 'items', it]], 'Put back.')); },
+  'del-item'() { const { id } = sheet.f; closeSheet(); removeItem(id); }, 'del-row': b => removeItem(b.dataset.id),
+  star(b) { const it = D.items.find(x => x.id === b.dataset.id); if (it) save([['put', 'items', { ...it, star: !it.star }]], it.star ? 'Star removed.' : `${it.name} starred.`); },
+  'f-star'() { sheet.f.star = !sheet.f.star; drawSheet(); }, 'f-list'(b) { const l = sheet.f.lists || [], id = b.dataset.id; sheet.f.lists = l.includes(id) ? l.filter(x => x !== id) : [...l, id]; drawSheet(); },
+  list(b) { inList = b.dataset.id; local.set('list', inList); shown = 60; draw(); },
+  'new-list'() { openSheet('list', { name: '', back: sheet?.kind === 'item' ? { f: sheet.f, back: sheet.back } : null, cards: sheet?.kind === 'into' ? sheet.f.cards : null }); },
+  'edit-list': () => openSheet('list', { ...listOf(inList) }), 'save-list': saveList, 'del-list': deleteList,
+  filter: () => openSheet('filter', { ...filter }), 'clear-filter'() { filter = { ...NOFILTER, sort: filter.sort }; if (sheet) closeSheet(); draw(); },
+  'use-filter'() { const f = sheet.f; for (const [k, t] of [['min', 'Value from'], ['max', 'Value up to']]) if (!blank(f[k]) && amount(f[k]) == null) return complain(`${t} needs to be an amount such as 20.`); filter = { ...f }; shown = 60; closeSheet(); draw(); },
+  select() { picked = picked ? null : new Set(); draw(); }, 'pick-all'() { picked = new Set(stockShown().map(i => i.id)); drawStockList(); },
+  'pick-list'() { openSheet(set.lists.length ? 'into' : 'list', { name: '', cards: [...picked] }); }, into: b => putInList(b.dataset.id, sheet.f.cards),
+  async 'pick-off'() { const l = D.items.filter(i => picked.has(i.id)); if (await save(l.map(i => ['put', 'items', { ...i, lists: (i.lists || []).filter(x => x !== inList) }]), `Removed from ${listOf(inList).name}. The cards are still in your stock.`)) { picked = null; draw(); } },
+  async 'pick-star'() { const l = D.items.filter(i => picked.has(i.id)); if (await save(l.map(i => ['put', 'items', { ...i, star: true }]), `${l.length} starred.`)) { picked = null; draw(); } },
   'open-show': () => openSheet('show', { name: '', fee: '', costs: '', float: '' }),
   'edit-show'(b) { const s = D.shows.find(x => x.id === b.dataset.id); openSheet('show', { ...s, fee: s.fee ?? '', costs: s.costs ?? '', float: s.float ?? '' }); },
   'save-show': saveShow,
@@ -375,7 +459,7 @@ const ACTS = {
   update() { fresh?.postMessage('use'); }
 };
 SHEETS.own = f => head('Type in a card') + `<div class="form"><label class="full">Card name<input data-f="name" autocomplete="off" value="${esc(f.name)}"></label>${field('value', 'Market value', f.value, 'full')}</div><p class="bad" id="bad" hidden></p><div class="acts"><button class="go big" data-act="save-own">Add to offer</button></div>`;
-document.addEventListener('click', e => { const b = e.target.closest('button'); if (!b || b.disabled) return; if (b.dataset.tab) return go(b.dataset.tab); ACTS[b.dataset.act]?.(b); });
+document.addEventListener('click', e => { const b = e.target.closest('button'); if (Date.now() - slid < 350 && e.target.closest('.face')) return; if (opened && e.target.closest('.face')) return shutRow(); if (!b || b.disabled) return; if (b.dataset.tab) return go(b.dataset.tab); ACTS[b.dataset.act]?.(b); });
 let wait;
 document.addEventListener('input', e => {
   const t = e.target, d = t.dataset;
@@ -384,6 +468,7 @@ document.addEventListener('input', e => {
   else if (t.id === 'agreed') { cart.agreed = t.value; keepCart(); drawSum(); }
   else if (d.line) { cart.lines[+d.line].price = t.value; cart.agreed = ''; $('agreed').value = ''; $('agreed').placeholder = listed().toFixed(2); keepCart(); drawSum(); }
   else if (d.cond) { sheet.f.cards[+d.cond].cond = t.value; drawSheet(); } else if (d.qty) { sheet.f.cards[+d.qty].qty = count(t.value); offerSum(); }
+  else if (d.pick) { t.checked ? picked.add(d.pick) : picked.delete(d.pick); drawStockList(); document.querySelector(`[data-pick="${CSS.escape(d.pick)}"]`)?.focus(); }
   else if (d.f && sheet) { sheet.f[d.f] = t.type === 'checkbox' ? t.checked : t.value; if (sheet.kind === 'offer') offerSum(); if (sheet.kind === 'item') itemSum(); }
 });
 document.addEventListener('change', e => { const k = e.target.dataset.set, v = parseFloat(e.target.value);

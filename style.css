@@ -50,3 +50,10 @@ a{color:var(--link)}ol{padding-left:22px;margin:0 0 10px}
 .with{display:flex;gap:12px;align-items:center}.with>div{flex:1}
 .card{flex:none;width:48px;height:67px;border-radius:4px;background:var(--tint);object-fit:cover;display:block}.hit .card{width:76px;height:106px}.card.large{width:126px;height:176px;border-radius:7px;margin:0 auto 14px}
 .card.gone{visibility:hidden}.card.large.gone{display:none}
+.chips.scroll{flex-wrap:nowrap;overflow-x:auto;margin:14px -16px 12px;padding:2px 16px;scrollbar-width:none}.chips.scroll::-webkit-scrollbar{display:none}.chips.scroll button{flex:none}
+.rows>li.sw{position:relative;overflow:hidden;display:block;padding:0}.face{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;padding:11px 0;background:var(--bg);position:relative;touch-action:pan-y;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;transition:transform .18s}.drag .face{transition:none}
+.face img{-webkit-user-drag:none;pointer-events:none}
+.under{position:absolute;inset:0 0 0 auto;display:flex}.under button{border:0;border-radius:0;min-width:84px;background:var(--go);color:var(--goink)}.under .del{background:#c2242c;color:#fff}
+.star{color:#b88700}@media(prefers-color-scheme:dark){.star{color:var(--go)}}
+input[type=checkbox]{flex:none;width:26px;height:26px;min-height:0;padding:0;accent-color:var(--band)}.form .check{display:flex;align-items:center;gap:10px}.pick{margin:12px 0 0;position:sticky;top:8px;z-index:3;border:1px solid var(--line)}
+@media(prefers-reduced-motion:reduce){.face{transition:none}}

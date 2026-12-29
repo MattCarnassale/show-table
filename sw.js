@@ -1,5 +1,5 @@
 /* Keeps a full copy of the app on the phone, so it opens with no signal. A new version waits until the app asks for it. */
-const NAME = 'show-427998433b', FILES = ["./","app.js","camera.js","data.js","icon.png","index.html","logic.js","match.js","prices.js","scan-worker.js","scan.js","style.css","prices.74c4e49608.bin","scan.01a752ed34.bin"];
+const NAME = 'show-cfb8fe98be', FILES = ["./","app.js","camera.js","data.js","icon.png","index.html","logic.js","match.js","prices.js","scan-worker.js","scan.js","style.css","prices.74c4e49608.bin","scan.01a752ed34.bin"];
 self.addEventListener('install', e => e.waitUntil(caches.open(NAME).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' }))))));
 self.addEventListener('activate', e => e.waitUntil(caches.keys().then(k => Promise.all(k.filter(n => n.startsWith('show-') && n !== NAME).map(n => caches.delete(n)))).then(() => self.clients.claim())));
 self.addEventListener('message', e => { if (e.data === 'use') self.skipWaiting(); });
