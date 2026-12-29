@@ -57,3 +57,4 @@ a{color:var(--link)}ol{padding-left:22px;margin:0 0 10px}
 .star{color:#b88700}@media(prefers-color-scheme:dark){.star{color:var(--go)}}
 input[type=checkbox]{flex:none;width:26px;height:26px;min-height:0;padding:0;accent-color:var(--band)}.form .check{display:flex;align-items:center;gap:10px}.pick{margin:12px 0 0;position:sticky;top:8px;z-index:3;border:1px solid var(--line)}
 @media(prefers-reduced-motion:reduce){.face{transition:none}}
+.small{min-height:38px;padding:4px 12px;font-size:14px;margin-left:6px}.full.form{margin-top:4px}

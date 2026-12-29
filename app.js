@@ -15,7 +15,7 @@ const options = (list, now) => list.map(o => `<option${o === now ? ' selected' :
 const plural = (n, w) => `${n.toLocaleString('en-US')} ${w}${n === 1 ? '' : 's'}`;
 
 const PRICE_FILE = 'prices.74c4e49608.bin', SCAN_FILE = 'scan.01a752ed34.bin';
-const START = { offerPct: 60, floorPct: 85, feePct: 2.6, feeFixed: .15, lists: [] };
+const START = { offerPct: 60, floorPct: 85, feePct: 2.6, feeFixed: .15, tradePct: 80, lists: [] };
 let set = { ...START, ...local.get('set', {}) }, tab = local.get('tab', 'sell'), cat = null, meta = null, priceState = 'loading', sheet = null, fresh = null;
 let cart = local.get('cart', { lines: [], agreed: '' }), finds = { sell: '', stock: '' }, shown = 60;
 const phone = /iPhone|iPod|iPad/.test(navigator.userAgent), installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
@@ -75,7 +75,8 @@ function viewSell() {
     <div id="sale-sum"></div>
     <div class="acts pay">${['Cash', 'Card', 'Other'].map(p => `<button class="big${p === 'Cash' ? ' go' : ''}" data-act="pay" data-pay="${p}">${p}</button>`).join('')}</div>
     <div class="acts"><button data-act="clear-cart">Clear sale</button></div></section>` : '') +
-  `<section><label class="lab" for="find-sell">Find a card in your stock<input id="find-sell" type="search" autocomplete="off" autocorrect="off" placeholder="Name, set or number" value="${esc(q)}"></label>
+  `<div class="acts" style="margin:0 0 14px"><button class="go big" data-act="scan-sell">Scan to sell</button><button class="big" data-act="trade">${tradeOn() ? 'Continue trade' : 'Trade'}</button></div>
+  <section><label class="lab" for="find-sell">Find a card in your stock<input id="find-sell" type="search" autocomplete="off" autocorrect="off" placeholder="Name, set or number" value="${esc(q)}"></label>
     <ul class="rows" id="sell-hits" style="margin-top:10px"></ul><div class="acts"><button data-act="loose">Sell something not in stock</button></div></section>`;
 }
 function drawSellHits() {
@@ -102,11 +103,64 @@ async function pay(kind) {
   if (await save([...ops, ['put', 'sales', sale]], `${money(t)} ${kind === 'Other' ? '' : kind.toLowerCase() + ' '}sale recorded.`, () => unsell(sale.id))) keepCart(); else { cart = old; draw(); }
 }
 function unsell(id) {
-  const s = D.sales.find(x => x.id === id); if (!s) return;
+  const s = D.sales.find(x => x.id === id); if (!s) return; if (s.trade) return untrade(s);
   const back = new Map();
   for (const l of s.lines) if (l.snap) { const now = back.get(l.item) || D.items.find(x => x.id === l.item); back.set(l.item, now ? { ...now, qty: now.qty + l.qty } : { ...l.snap, qty: l.qty }); }
   return save([...[...back.values()].map(v => ['put', 'items', v]), ['del', 'sales', id]], back.size ? 'Sale removed. The cards are back in stock.' : 'Sale removed.');
 }
+
+/* ---------- trades ---------- */
+const newTrade = () => ({ give: [], get: [], pct: set.tradePct, cash: '', way: 'in', pay: 'Cash', note: '' });
+let trade = local.get('trade', null) || newTrade();              // kept until it is saved or cleared, so closing the app loses nothing
+const tradeOn = () => trade.give.length + trade.get.length > 0, keepTrade = () => local.set('trade', trade);
+function tradeSums() {
+  const f = trade, gave = f.give.reduce((a, l) => a + (amount(l.price) ?? 0) * l.qty, 0), got = f.get.reduce((a, c) => a + (valueOf(c) ?? 0) * c.qty, 0), credit = got * (amount(f.pct) ?? 0) / 100, cash = (amount(f.cash) || 0) * (f.way === 'in' ? 1 : -1);
+  return { gave: L.round(gave), got: L.round(got), credit: L.round(credit), even: L.round(gave - credit), cash, ahead: L.round(got + cash - gave) };
+}
+function tradeSheet() {
+  const f = trade;
+  f.give = f.give.filter(l => !l.item || lineItem(l)); for (const l of f.give) { const it = lineItem(l); if (it) l.qty = Math.min(l.qty, it.qty); }
+  return head('Trade', 'This is kept if you close it, until you save or clear it.') + `<section><h2>You give</h2><ul class="rows">${f.give.map((l, i) => { const it = lineItem(l); return `<li><div class="with">${pic(cardOf(it || l))}<div><h3>${esc(l.name)}</h3><p>${esc(l.about || 'Not from your stock')}</p></div></div><button data-act="ungive" data-i="${i}" aria-label="Remove ${esc(l.name)}">Remove</button>
+      <div class="full form"><label>How many${it ? ` of ${it.qty}` : ''}<input data-give="${i}" data-k="qty" type="number" inputmode="numeric" min="1" max="${it ? it.qty : 99}" value="${l.qty}"></label><label>Your price each<input data-give="${i}" data-k="price" inputmode="decimal" value="${esc(l.price)}"></label></div></li>`; }).join('')}</ul><div class="acts"><button class="go" data-act="scan-give">Scan</button><button data-act="find-give">Pick from stock</button></div></section>
+    <section><h2>You get</h2><ul class="rows">${f.get.map((c, i) => `<li><div class="with">${pic(cardOf(c))}<div><h3>${esc(c.name)}</h3><p>${esc([c.set, c.num, c.fin].filter(Boolean).join(', '))}</p></div></div><div class="amt"><b>${money(valueOf(c) == null ? null : valueOf(c) * c.qty)}</b></div>
+      <div class="full cartline"><select data-get="${i}" data-k="cond" aria-label="Condition of ${esc(c.name)}">${options(CONDITIONS, c.cond)}</select><input data-get="${i}" data-k="qty" type="number" inputmode="numeric" min="1" value="${c.qty}" aria-label="How many ${esc(c.name)}"><button data-act="unget" data-i="${i}">Remove</button></div></li>`).join('')}</ul><div class="acts"><button class="go" data-act="scan-get">Scan</button><button data-act="find-get">Add by name</button></div></section>
+    <div class="form"><label class="full">Credit you give on their cards, % of value<input data-t="pct" inputmode="decimal" value="${esc(f.pct)}"></label></div>
+    <div class="box" id="trade-sum" style="margin:14px 0"></div>
+    <div class="chips" role="group" aria-label="Who adds cash"><button data-act="way" data-k="in" aria-pressed="${f.way === 'in'}">They pay you</button><button data-act="way" data-k="out" aria-pressed="${f.way === 'out'}">You pay them</button></div>
+    <div class="form" style="margin-top:10px"><label>Cash added<input data-t="cash" inputmode="decimal" placeholder="0.00" value="${esc(f.cash)}"></label><label>Paid with<select data-t="pay">${options(['Cash', 'Other'], f.pay)}</select></label><label class="full">Note<textarea data-t="note">${esc(f.note)}</textarea></label></div>
+    <p class="bad" id="bad" hidden></p><div class="acts"><button class="go big" data-act="save-trade">Save trade</button><button data-act="clear-trade">Clear</button></div>`;
+}
+function tradeSum() {
+  const el = $('trade-sum'); if (!el) return; const t = tradeSums(), un = trade.get.filter(c => valueOf(c) == null).length, x = Math.abs(t.even);
+  el.innerHTML = `<div class="figs"><div><span>Your cards</span><b>${money(t.gave)}</b></div><div><span>Credit for theirs</span><b>${money(t.credit)}</b></div></div><p style="margin:10px 0 0"><b>${x < .01 ? 'Even trade.' : t.even > 0 ? `They should add ${money(x)}.` : `You would owe ${money(x)}.`}</b> <button data-act="use-even" class="small">Use this</button></p>
+    <p class="q" style="margin:8px 0 0">With the cash below, you come out ${t.ahead < 0 ? money(-t.ahead) + ' behind' : money(t.ahead) + ' ahead'} at market value.${un ? ` ${plural(un, 'card')} coming in has no price.` : ''}</p>`;
+}
+async function saveTrade(b) {
+  const f = trade; if (!f.give.length) return complain('Add the cards you give. If you give only money, log it under Offers.'); if (!f.get.length) return complain('Add the cards you get. If you get only money, record a sale.');
+  const bad = f.give.find(l => amount(l.price) == null); if (bad) return complain(`Enter your price for ${bad.name}.`); if (!blank(f.cash) && amount(f.cash) == null) return complain('Cash needs to be an amount such as 20.');
+  const id = Data.id(), t = tradeSums(), ops = [], lines = f.give.map(l => { const it = lineItem(l); return { item: it?.id || null, name: l.name, about: l.about || '', qty: l.qty, amt: 0, worth: amount(l.price), cost: it ? it.cost : null, snap: it ? { ...it } : null }; });
+  for (const l of lines) if (l.snap) ops.push(l.snap.qty > l.qty ? ['put', 'items', { ...l.snap, qty: l.snap.qty - l.qty }] : ['del', 'items', l.item]);
+  const { gain, costs } = L.tradeCosts(lines, t.cash, f.get.map(c => (valueOf(c) || 0) * c.qty));
+  const got = f.get.map((c, i) => ({ ...c, id: Data.id(), cost: costs[i] == null ? null : Math.round(costs[i] / c.qty * 1e4) / 1e4, ask: null, floor: null, loc: '', src: 'Trade', note: '', star: false, lists: [], got: day(), at: Date.now(), trade: id }));
+  for (const g of got) ops.push(['put', 'items', g]);
+  ops.push(['put', 'sales', { id, at: Date.now(), date: day(), show: showNow()?.id || null, trade: true, pay: f.pay, fee: 0, cash: t.cash, gain, lines, got: got.map(g => ({ item: g.id, name: g.name, about: about(g), qty: g.qty, worth: valueOf(g), cost: g.cost })), note: f.note }]);
+  const old = trade; trade = newTrade(); b.disabled = true;
+  if (await save(ops, 'Trade saved. Your stock is updated.', () => unsell(id))) { keepTrade(); closeSheet(); draw(); } else { trade = old; b.disabled = false; }
+}
+function untrade(s) {
+  const items = s.got.map(g => D.items.find(i => i.id === g.item)); if (items.some((it, i) => !it || it.qty !== s.got[i].qty)) return say('Some cards from this trade have already left your stock, so it can\'t be undone.');
+  const back = new Map(); for (const l of s.lines) if (l.snap) { const now = back.get(l.item) || D.items.find(x => x.id === l.item); back.set(l.item, now ? { ...now, qty: now.qty + l.qty } : { ...l.snap, qty: l.qty }); }
+  return save([...items.map(i => ['del', 'items', i.id]), ...[...back.values()].map(v => ['put', 'items', v]), ['del', 'sales', s.id]], 'Trade undone. Your cards are back in stock.');
+}
+function giveCard(it) {
+  const old = trade.give.find(l => l.item === it.id); if (old) { if (old.qty >= it.qty) return say(`You only have ${it.qty} in stock.`), false; old.qty++; }
+  else { const p = it.ask ?? valueOf(it); trade.give.push({ item: it.id, cid: it.cid, name: it.name, about: about(it), qty: 1, price: p == null ? '' : p.toFixed(2) }); }
+  keepTrade(); return true;
+}
+/* cards from his stock, for a sale or a trade */
+const ownRows = (l, to) => l.map(it => `<li><div class="with">${pic(cardOf(it))}<div><h3>${esc(it.name)}</h3><p>${esc(about(it))}</p><p>${it.qty} in stock${it.loc ? ', ' + esc(it.loc) : ''}</p></div></div><div class="amt"><b>${money(it.ask ?? valueOf(it))}</b><small>Lowest ${low(it).v == null ? 'not set' : money(low(it).v)}</small></div><button class="go full" data-act="own-pick" data-id="${esc(it.id)}">${to === 'give' ? 'Add to trade' : 'Add to sale'}</button></li>`).join('');
+const ownSheet = f => head('Pick from stock') + `<input id="own-q" type="search" autocomplete="off" autocorrect="off" placeholder="Name, set or number" aria-label="Card in your stock" value="${esc(f.q)}"><ul class="rows" id="own-hits" style="margin-top:10px"></ul>`;
+const drawOwn = () => { $('own-hits').innerHTML = ownRows(inStock(sheet.f.q).sort((a, b) => (b.at || 0) - (a.at || 0)).slice(0, 40), sheet.f.to) || '<li><p class="full">Nothing in your stock matches.</p></li>'; };
 
 /* ---------- offers ---------- */
 const RESULT = { open: 'Waiting', yes: 'Accepted', no: 'Declined' };
@@ -281,6 +335,10 @@ const hitRows = l => l.map(c => { const id = esc(c.id); return `<li><div class="
 function drawHits() { $('hits').innerHTML = hitRows(lookup(sheet.f.q)) || (cat && sheet.f.q.trim().length > 1 ? '<li><p class="full">No card found. Try fewer words, or the number such as 199/165.</p></li>' : ''); }
 function pick(card) {
   const { to, back } = sheet.f, scan = sheet.kind === 'scan';
+  if (to === 'sell' || to === 'give') {           // scanned, but not in his stock
+    const v = valueOf(card), l = { item: null, cid: card.cid, name: card.name, about: [card.set, card.num, card.fin].filter(Boolean).join(', '), qty: 1, price: v == null ? '' : v.toFixed(2), cost: null };
+    if (to === 'sell') { cart.lines.push(l); cart.agreed = ''; keepCart(); draw(); } else { trade.give.push(l); keepTrade(); } openSheet('scan', { to }); return say(`${card.name} added.`); }
+  if (to === 'get') { const same = trade.get.find(c => c.cid && c.cid === card.cid && c.fin === card.fin && c.cond === card.cond); if (same) same.qty++; else trade.get.push({ ...card, qty: 1 }); keepTrade(); if (!scan) return openSheet('trade', {}); openSheet('scan', { to }); return say(`${card.name} added to the trade.`); }
   if (to === 'offer') { const same = back.cards.find(c => c.cid && c.cid === card.cid && c.fin === card.fin && c.cond === card.cond); if (same) same.qty++; else back.cards.push({ ...card, qty: 1 }); if (!scan) return openSheet('offer', back); openSheet('scan', { to, back }); return say(`${card.name} added to the offer.`); }
   openSheet('item', { ...card, qty: 1, cost: '', ask: '', floor: '', manual: '', loc: local.get('loc', ''), note: '', star: false, lists: listOf(inList) ? [inList] : [] }, scan ? 'scan' : 'find');
 }
@@ -289,10 +347,16 @@ function pick(card) {
 let camera = null, scanNo = 0;
 const stopCamera = () => { scanNo++; camera?.stop(); camera = null; };
 function scanSheet(f) {
-  const n = f.back?.cards.reduce((a, c) => a + c.qty, 0) || 0, l = (f.ids || []).map(i => cat?.byId.get(i)).filter(Boolean), done = f.to === 'offer' ? `<button data-act="scan-done">Done, ${plural(n, 'card')} in this offer</button>` : '';
+  const n = f.back?.cards.reduce((a, c) => a + c.qty, 0) || 0, l = (f.ids || []).map(i => cat?.byId.get(i)).filter(Boolean), sum = l => l.reduce((a, c) => a + c.qty, 0),
+    done = f.to === 'stock' ? '' : `<button data-act="scan-done">Done, ${f.to === 'offer' ? plural(n, 'card') + ' in this offer' : f.to === 'sell' ? plural(sum(cart.lines), 'card') + ' in this sale' : plural(sum(trade[f.to]), 'card') + (f.to === 'give' ? ' you give' : ' you get')}</button>`;
+  if (f.ids && (f.to === 'sell' || f.to === 'give')) {
+    const own = f.ids.flatMap(i => D.items.filter(it => it.cid === i));
+    if (own.length) return head(own.length > 1 ? 'Which one is it?' : own[0].name, f.sure ? 'In your stock. Check the version and condition.' : 'I am not sure about this one. Check that it matches your card.') + `<ul class="rows">${ownRows(own, f.to)}</ul><div class="acts"><button data-act="scan-again">Scan again</button><button data-act="scan-find">Search my stock</button>${done}</div>`;
+    return head(l.length ? 'Not in your stock' : 'No match', l.length ? (f.sure ? '' : 'I am not sure about these. ') + 'You can still use it: pick the version. Its cost will be blank, so profit leaves it out.' : '') + `<ul class="rows">${hitRows(l)}</ul><div class="acts"><button data-act="scan-again">Scan again</button><button data-act="scan-find">Search my stock</button>${done}</div>`;
+  }
   if (f.ids) return head(!l.length ? 'No match' : f.sure ? (l.length > 1 ? 'Which one is it?' : l[0].name) : 'Closest matches', f.sure ? 'Scanning goes by the picture only. Check that the set and number match your card, and that it is in English, then pick the version.' : 'I am not sure about these. Pick one only if the name, set and number match.') +
     `<ul class="rows">${hitRows(l)}</ul><div class="acts"><button data-act="scan-again">Scan again</button><button data-act="scan-find">Search by name</button>${done}</div>`;
-  return head('Scan a card') + `<div class="cam"><video id="video" playsinline muted autoplay></video><i aria-hidden="true"></i></div><p id="scan-say" role="status">Starting the camera.</p>
+  return head({ sell: 'Scan to sell', give: 'Scan cards you give', get: 'Scan cards you get' }[f.to] || 'Scan a card') + `<div class="cam"><video id="video" playsinline muted autoplay></video><i aria-hidden="true"></i></div><p id="scan-say" role="status">Starting the camera.</p>
     <div class="acts">${done}<button data-act="scan-near" id="scan-near" hidden>Show closest matches</button><button data-act="scan-photo">Use a photo</button><button data-act="scan-find">Search by name</button></div>
     <p class="q" style="margin-top:12px">Lay the card flat on a plain surface and fill the yellow frame, away from glare. Some promos and trainer kit cards can't be scanned yet, so search for those by name.</p>`;
 }
@@ -322,10 +386,11 @@ function showBox(s) {
   return `<div class="box"><div class="figs"><div class="lead"><span>Profit</span><b class="${t.profit < 0 ? 'down' : 'up'}">${signed(t.profit)}</b></div>
     <div><span>Taken, ${plural(t.cards, 'card')}</span><b>${money(t.taken)}</b></div><div><span>Table fee and costs</span><b>${money(showCosts(s))}</b></div>
     <div><span>Cash sales</span><b>${money(t.Cash)}</b></div><div><span>Card sales</span><b>${money(t.Card)}</b></div>${t.Other ? `<div><span>Other sales</span><b>${money(t.Other)}</b></div>` : ''}
-    <div><span>Card fees, estimated</span><b>${money(t.fees)}</b></div><div><span>Spent on collections</span><b>${money(all)}</b></div><div><span>Cash you should have</span><b>${money(L.round((s.float || 0) + t.Cash - spent))}</b></div></div>
+    ${t.trades ? `<div><span>Cash from ${plural(t.trades, 'trade')}</span><b>${money(t.tradeCash)}</b></div>` : ''}<div><span>Card fees, estimated</span><b>${money(t.fees)}</b></div><div><span>Spent on collections</span><b>${money(all)}</b></div><div><span>Cash you should have</span><b>${money(L.round((s.float || 0) + t.Cash + t.tradeCash - spent))}</b></div></div>
     ${t.noCost ? `<p class="q" style="margin:10px 0 0">${plural(t.noCost, 'card')} had no cost entered, so profit leaves ${t.noCost === 1 ? 'it' : 'them'} out.</p>` : ''}${all ? '<p class="q" style="margin:6px 0 0">Money spent on collections is not counted as a loss, because you still have the cards.</p>' : ''}</div>`;
 }
-const saleRow = s => `<li><div><h3>${esc(s.lines.map(l => (l.qty > 1 ? l.qty + ' × ' : '') + l.name).join(', '))}</h3><p>${esc(nice(s.date))}, ${clock(s.at)}, ${esc(s.pay.toLowerCase())}</p></div><div class="amt"><b>${money(s.lines.reduce((a, l) => a + l.amt, 0))}</b></div><div class="full acts" style="margin:0"><button data-act="unsell" data-id="${esc(s.id)}">Undo sale</button></div></li>`;
+const tradeRow = s => `<li><div><h3>Traded ${esc(s.lines.map(l => (l.qty > 1 ? l.qty + ' × ' : '') + l.name).join(', '))}</h3><p>For ${esc(s.got.map(l => (l.qty > 1 ? l.qty + ' × ' : '') + l.name).join(', '))}</p><p>${esc(nice(s.date))}, ${clock(s.at)}</p></div><div class="amt"><b>${s.cash ? signed(s.cash) : 'Even'}</b>${s.cash ? `<small>${esc(s.pay.toLowerCase())}</small>` : ''}</div><div class="full acts" style="margin:0"><button data-act="unsell" data-id="${esc(s.id)}">Undo trade</button></div></li>`;
+const saleRow = s => s.trade ? tradeRow(s) : `<li><div><h3>${esc(s.lines.map(l => (l.qty > 1 ? l.qty + ' × ' : '') + l.name).join(', '))}</h3><p>${esc(nice(s.date))}, ${clock(s.at)}, ${esc(s.pay.toLowerCase())}</p></div><div class="amt"><b>${money(s.lines.reduce((a, l) => a + l.amt, 0))}</b></div><div class="full acts" style="margin:0"><button data-act="unsell" data-id="${esc(s.id)}">Undo sale</button></div></li>`;
 function viewDay() {
   const s = showNow(), past = D.shows.filter(x => x.end).sort((a, b) => b.at - a.at), loose = D.sales.filter(x => !x.show), by = l => [...l].sort((a, b) => b.at - a.at);
   return (s ? `<h2>${esc(s.name)}</h2>${showBox(s)}<div class="acts" style="margin:0 0 20px"><button data-act="edit-show" data-id="${esc(s.id)}">Edit fee and costs</button><button data-act="end-show">End show</button></div><section><h2>Sales</h2>${salesOf(s).length ? `<ul class="rows">${by(salesOf(s)).map(saleRow).join('')}</ul>` : '<p class="q">No sales yet.</p>'}</section>`
@@ -346,8 +411,8 @@ function viewMore() {
   const last = local.get('backup', 0), n = local.get('changes', 0);
   return `<section><h2>Backup</h2><p>Your records are only on this ${phone ? 'phone' : 'device'}. Save a backup after every show, and keep it somewhere else, such as iCloud Drive.</p><p class="q">${last ? `Last backup ${nice(day(last))}, ${clock(last)}. ${n ? plural(n, 'change') + ' since then.' : 'Nothing has changed since.'}` : 'No backup yet.'}</p>
     <button class="go big wide" data-act="backup">Save a backup</button><div class="acts"><button data-act="restore">Restore a backup</button></div></section>
-  <section><h2>Spreadsheets</h2><div class="acts"><button data-act="csv" data-k="stock">Stock</button><button data-act="csv" data-k="sales">Sales</button><button data-act="csv" data-k="offers">Offers</button></div></section>
-  <section><h2>Your numbers</h2><div class="form">${[['offerPct', 'Usual offer, % of value'], ['floorPct', 'Lowest price, % of value'], ['feePct', 'Card fee, %'], ['feeFixed', 'Card fee per sale, $']].map(([k, t]) => `<label>${t}<input data-set="${k}" inputmode="decimal" value="${esc(set[k])}"></label>`).join('')}</div><p class="q" style="margin-top:8px">The card fee starts at Square's usual in-person rate. Change it to match your card reader.</p></section>
+  <section><h2>Spreadsheets</h2><div class="acts"><button data-act="csv" data-k="stock">Stock</button><button data-act="csv" data-k="sales">Sales</button><button data-act="csv" data-k="trades">Trades</button><button data-act="csv" data-k="offers">Offers</button></div></section>
+  <section><h2>Your numbers</h2><div class="form">${[['offerPct', 'Usual offer, % of value'], ['floorPct', 'Lowest price, % of value'], ['tradePct', 'Trade credit, % of value'], ['feePct', 'Card fee, %'], ['feeFixed', 'Card fee per sale, $']].map(([k, t]) => `<label>${t}<input data-set="${k}" inputmode="decimal" value="${esc(set[k])}"></label>`).join('')}</div><p class="q" style="margin-top:8px">The card fee starts at Square's usual in-person rate. Change it to match your card reader.</p></section>
   <section><h2>Prices</h2><p class="q">${cat ? `${plural(meta.count, 'card')} and sealed products. Singles ${nice(meta.cards)}, graded ${nice(meta.graded)}, sealed ${nice(meta.sealed)}. Worn-condition values are estimates.` : priceState === 'loading' ? 'Opening the price list.' : priceState === 'missing' ? 'The price list could not load. Connect to the internet and reopen the app.' : 'Enter the price code to open the price list.'}</p>
     <label class="lab">Price code<input id="code" autocomplete="off" autocapitalize="characters" autocorrect="off" spellcheck="false" value="${esc(CODE())}"></label><div class="acts"><button data-act="code">Open prices</button>${fresh ? '<button class="go" data-act="update">Update the app</button>' : ''}</div></section>`;
 }
@@ -370,7 +435,8 @@ async function restore(file) {
 function csv(k) {
   const cell = v => { let s = String(v ?? ''); if (typeof v !== 'number' && /^[=+\-@\t]/.test(s)) s = "'" + s; return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; }, r = n => n == null ? '' : L.round(n), name = id => D.shows.find(s => s.id === id)?.name || '';
   const T = { stock: [['Card', 'Set', 'Number', 'Version', 'Condition', 'Quantity', 'Paid each', 'Value each', 'Asking', 'Lowest', 'Box or binder', 'Bought from', 'Bought on', 'Note', 'Starred', 'Lists'], D.items.map(i => [i.name, i.set, i.num ? '#' + i.num : '', i.fin, i.cond, i.qty, r(i.cost), r(valueOf(i)), r(i.ask), r(low(i).v), i.loc, i.src, i.got, i.note, i.star ? 'Yes' : '', listsOn(i).map(l => l.name).join('; ')])],
-    sales: [['Date', 'Show', 'Card', 'Details', 'Quantity', 'Taken', 'Paid each', 'Paid by', 'Card fee for whole sale'], D.sales.flatMap(s => s.lines.map((l, i) => [s.date, name(s.show), l.name, l.about, l.qty, l.amt, r(l.cost), s.pay, i ? '' : s.fee]))],
+    sales: [['Date', 'Show', 'Card', 'Details', 'Quantity', 'Taken', 'Paid each', 'Paid by', 'Card fee for whole sale'], D.sales.filter(s => !s.trade).flatMap(s => s.lines.map((l, i) => [s.date, name(s.show), l.name, l.about, l.qty, l.amt, r(l.cost), s.pay, i ? '' : s.fee]))],
+    trades: [['Date', 'Show', 'Direction', 'Card', 'Details', 'Quantity', 'Value each', 'Cost each', 'Cash for whole trade', 'Paid with', 'Note'], D.sales.filter(s => s.trade).flatMap(s => [...s.lines.map(l => ['Gave', l]), ...s.got.map(l => ['Got', l])].map(([w, l], i) => [s.date, name(s.show), w, l.name, l.about, l.qty, r(l.worth), r(l.cost), i ? '' : s.cash, s.pay, i ? '' : s.note]))],
     offers: [['Date', 'Show', 'Where', 'Label', 'Market value', 'Asked', 'Your offer', 'Answer', 'Paid', 'Reason', 'Note'], D.offers.map(o => [o.date, name(o.show), o.where, o.who, r(o.value), r(o.ask), r(o.offer), RESULT[o.result], r(o.paid), o.why, o.note])] }[k];
   give(`${k}-${day()}.csv`, '\ufeff' + [T[0], ...T[1]].map(x => x.map(cell).join(',')).join('\r\n'), 'text/csv');
 }
@@ -380,13 +446,13 @@ const head = (t, s) => `<div class="dh"><div><h2 id="dlg-title">${esc(t)}</h2>${
 const looseSheet = f => head('Sell something not in stock') + `<div class="form"><label class="full">What is it?<input data-f="name" autocomplete="off" value="${esc(f.name)}"></label>${field('price', 'Price', f.price)}${field('cost', 'You paid, if you know', f.cost)}</div><p class="bad" id="bad" hidden></p><div class="acts"><button class="go big" data-act="save-loose">Add to sale</button></div>`;
 const askSheet = f => head(f.title) + `<p>${esc(f.text)}</p><div class="acts"><button class="go big" data-act="yes">${esc(f.yes)}</button><button data-act="close">Cancel</button></div>`;
 const pastSheet = f => { const s = D.shows.find(x => x.id === f.id); return s ? head(s.name, nice(s.date)) + showBox(s) + `<div class="acts" style="margin-bottom:16px"><button data-act="edit-show" data-id="${esc(s.id)}">Edit fee and costs</button>${showNow() ? '' : `<button data-act="reopen" data-id="${esc(s.id)}">Reopen</button>`}</div><ul class="rows">${salesOf(s).sort((a, b) => b.at - a.at).map(saleRow).join('')}</ul>` : ''; };
-const SHEETS = { offer: offerSheet, item: itemSheet, find: findSheet, show: showSheet, loose: looseSheet, ask: askSheet, past: pastSheet, scan: scanSheet, filter: filterSheet, list: listSheet, into: intoSheet };
+const SHEETS = { offer: offerSheet, item: itemSheet, find: findSheet, show: showSheet, loose: looseSheet, ask: askSheet, past: pastSheet, scan: scanSheet, filter: filterSheet, list: listSheet, into: intoSheet, trade: tradeSheet, 'own-stock': ownSheet };
 function openSheet(kind, f, back) { stopCamera(); sheet = { kind, f, back }; drawSheet(); if (!$('dlg').open) $('dlg').showModal(); $('dlg').scrollTop = 0; if (kind === 'find') $('q').focus(); if (kind === 'scan' && !f.ids) runScan(); }
-function drawSheet() { const y = $('dlg').scrollTop; document.body.append($('toast')); $('dlg').innerHTML = SHEETS[sheet.kind](sheet.f); if (sheet.kind === 'offer') offerSum(); if (sheet.kind === 'item') itemSum(); if (sheet.kind === 'find') drawHits(); $('dlg').scrollTop = y; }
+function drawSheet() { const y = $('dlg').scrollTop; document.body.append($('toast')); $('dlg').innerHTML = SHEETS[sheet.kind](sheet.f); if (sheet.kind === 'offer') offerSum(); if (sheet.kind === 'item') itemSum(); if (sheet.kind === 'find') drawHits(); if (sheet.kind === 'trade') tradeSum(); if (sheet.kind === 'own-stock') drawOwn(); $('dlg').scrollTop = y; }
 const closeSheet = () => { $('dlg').close(); };
 const ask = (title, text, yes, run) => openSheet('ask', { title, text, yes, run });
 const complain = t => { $('bad').textContent = t; $('bad').hidden = false; $('bad').scrollIntoView({ block: 'nearest' }); };
-$('dlg').addEventListener('close', () => { stopCamera(); sheet = null; document.body.append($('toast')); });
+$('dlg').addEventListener('close', () => { const was = sheet?.kind; stopCamera(); sheet = null; if (was === 'trade' && tab === 'sell') draw(); document.body.append($('toast')); });
 
 /* ---------- drawing ---------- */
 const VIEWS = { sell: ['Sell', viewSell], offers: ['Offers', viewOffers], stock: ['Stock', viewStock], day: ['Shows', viewDay], more: ['Backup', viewMore] };
@@ -409,7 +475,7 @@ function go(t) { tab = t; picked = null; local.set('tab', t); shown = 60; draw()
 
 /* ---------- presses ---------- */
 const ACTS = {
-  close() { const f = sheet?.f; if (sheet?.kind === 'list' && f.back) return openSheet('item', f.back.f, f.back.back); if (f?.to === 'offer' || sheet?.kind === 'own') return openSheet('offer', f.back); closeSheet(); }, more() { shown += 60; draw(); },
+  close() { const f = sheet?.f; if (sheet?.kind === 'list' && f.back) return openSheet('item', f.back.f, f.back.back); if (f?.to === 'give' || f?.to === 'get') return openSheet('trade', {}); if (f?.to === 'offer' || sheet?.kind === 'own') return openSheet('offer', f.back); closeSheet(); }, more() { shown += 60; draw(); },
   cart: b => addToCart(D.items.find(x => x.id === b.dataset.id)),
   uncart(b) { cart.lines.splice(+b.dataset.i, 1); cart.agreed = ''; keepCart(); draw(); },
   less(b) { const l = cart.lines[+b.dataset.i]; if (l.qty > 1) l.qty--; else cart.lines.splice(+b.dataset.i, 1); cart.agreed = ''; keepCart(); draw(); },
@@ -427,12 +493,20 @@ const ACTS = {
   'save-offer': saveOffer, 'del-offer': () => deleteOffer(sheet.f.id),
   'scan-stock': () => openSheet('scan', { to: 'stock' }), 'offer-scan': () => openSheet('scan', { to: 'offer', back: sheet.f }),
   'to-scan'() { const { to, back } = sheet.f; openSheet('scan', { to, back }); }, 'scan-again'() { const { to, back } = sheet.f; openSheet('scan', { to, back }); },
-  'scan-find'() { const { to, back } = sheet.f; openSheet('find', { q: '', to, back }); }, 'scan-done': () => openSheet('offer', sheet.f.back),
+  'scan-find'() { const { to, back } = sheet.f; if (to === 'sell' || to === 'give') return openSheet('own-stock', { q: '', to }); openSheet('find', { q: '', to, back }); }, 'scan-done'() { const { to, back } = sheet.f; if (to === 'offer') openSheet('offer', back); else if (to === 'sell') { closeSheet(); draw(); scrollTo(0, 0); } else openSheet('trade', {}); },
+  'scan-sell': () => openSheet('scan', { to: 'sell' }), 'scan-give': () => openSheet('scan', { to: 'give' }), 'scan-get': () => openSheet('scan', { to: 'get' }),
+  trade() { if (!tradeOn()) trade = newTrade(); openSheet('trade', {}); }, 'find-give': () => openSheet('own-stock', { q: '', to: 'give' }), 'find-get': () => openSheet('find', { q: '', to: 'get' }),
+  'own-pick'(b) { const { to, ids } = sheet.f, scan = sheet.kind === 'scan', it = D.items.find(x => x.id === b.dataset.id); if (!it) return;
+    if (to === 'sell') { addToCart(it); if (scan) openSheet('scan', { to }); else closeSheet(); return; }
+    const ok = giveCard(it); if (!ok) return; if (scan) { openSheet('scan', { to }); say(`${it.name} added to the trade.`); } else openSheet('trade', {}); },
+  ungive(b) { trade.give.splice(+b.dataset.i, 1); keepTrade(); drawSheet(); }, unget(b) { trade.get.splice(+b.dataset.i, 1); keepTrade(); drawSheet(); },
+  way(b) { trade.way = b.dataset.k; keepTrade(); drawSheet(); }, 'use-even'() { const t = tradeSums(); trade.way = t.even < 0 ? 'out' : 'in'; trade.cash = Math.abs(t.even).toFixed(2); keepTrade(); drawSheet(); },
+  'save-trade': saveTrade, 'clear-trade'() { const old = trade; trade = newTrade(); keepTrade(); closeSheet(); draw(); say('Trade cleared.', () => { trade = old; keepTrade(); draw(); }); },
   'scan-near'() { const r = camera?.latest(); if (r) scanned(sheet.f, { ...r, sure: false }); }, 'scan-photo': () => $('photo-file').click(),
   'add-card': () => openSheet('find', { q: '', to: 'stock' }),
   pick(b) { pick(fromCard(cat.byId.get(b.dataset.id), b.dataset.fin)); },
-  'own-card'() { if (sheet.f.to !== 'offer') return pick({ cid: '', name: sheet.f.q, num: '', set: '', fin: '', cond: 'Near Mint', manual: null }); openSheet('own', { name: sheet.f.q, value: '', back: sheet.f.back }); },
-  'save-own'() { const f = sheet.f, v = amount(f.value); if (blank(f.name)) return complain('Enter the card name.'); if (v == null) return complain('Enter its market value, such as 25.'); f.back.cards.push({ cid: '', name: f.name.trim(), num: '', set: '', fin: '', cond: 'Near Mint', manual: v, qty: 1 }); openSheet('offer', f.back); },
+  'own-card'() { if (sheet.f.to !== 'offer' && sheet.f.to !== 'get') return pick({ cid: '', name: sheet.f.q, num: '', set: '', fin: '', cond: 'Near Mint', manual: null }); openSheet('own', { name: sheet.f.q, value: '', to: sheet.f.to, back: sheet.f.back }); },
+  'save-own'() { const f = sheet.f, v = amount(f.value); if (blank(f.name)) return complain('Enter the card name.'); if (v == null) return complain('Enter its market value, such as 25.'); const c = { cid: '', name: f.name.trim(), num: '', set: '', fin: '', cond: 'Near Mint', manual: v, qty: 1 }; if (f.to === 'get') { trade.get.push(c); keepTrade(); return openSheet('trade', {}); } f.back.cards.push(c); openSheet('offer', f.back); },
   edit(b) { const it = D.items.find(x => x.id === b.dataset.id); if (it) openSheet('item', { ...it, ask: it.ask ?? '', floor: it.floor ?? '', manual: it.manual ?? '' }); },
   'save-item': saveItem,
   'del-item'() { const { id } = sheet.f; closeSheet(); removeItem(id); }, 'del-row': b => removeItem(b.dataset.id),
@@ -458,7 +532,7 @@ const ACTS = {
   code() { local.set('code', Prices.clean($('code').value)); openPrices(true); },
   update() { fresh?.postMessage('use'); }
 };
-SHEETS.own = f => head('Type in a card') + `<div class="form"><label class="full">Card name<input data-f="name" autocomplete="off" value="${esc(f.name)}"></label>${field('value', 'Market value', f.value, 'full')}</div><p class="bad" id="bad" hidden></p><div class="acts"><button class="go big" data-act="save-own">Add to offer</button></div>`;
+SHEETS.own = f => head('Type in a card') + `<div class="form"><label class="full">Card name<input data-f="name" autocomplete="off" value="${esc(f.name)}"></label>${field('value', 'Market value', f.value, 'full')}</div><p class="bad" id="bad" hidden></p><div class="acts"><button class="go big" data-act="save-own">Add</button></div>`;
 document.addEventListener('click', e => { const b = e.target.closest('button'); if (Date.now() - slid < 350 && e.target.closest('.face')) return; if (opened && e.target.closest('.face')) return shutRow(); if (!b || b.disabled) return; if (b.dataset.tab) return go(b.dataset.tab); ACTS[b.dataset.act]?.(b); });
 let wait;
 document.addEventListener('input', e => {
@@ -468,6 +542,10 @@ document.addEventListener('input', e => {
   else if (t.id === 'agreed') { cart.agreed = t.value; keepCart(); drawSum(); }
   else if (d.line) { cart.lines[+d.line].price = t.value; cart.agreed = ''; $('agreed').value = ''; $('agreed').placeholder = listed().toFixed(2); keepCart(); drawSum(); }
   else if (d.cond) { sheet.f.cards[+d.cond].cond = t.value; drawSheet(); } else if (d.qty) { sheet.f.cards[+d.qty].qty = count(t.value); offerSum(); }
+  else if (t.id === 'own-q') { sheet.f.q = t.value; drawOwn(); }
+  else if (d.t) { trade[d.t] = t.value; keepTrade(); tradeSum(); }
+  else if (d.give) { const l = trade.give[+d.give], it = lineItem(l); l[d.k] = d.k === 'qty' ? Math.min(count(t.value), it ? it.qty : 9999) : t.value; keepTrade(); tradeSum(); }
+  else if (d.get) { const c = trade.get[+d.get]; c[d.k] = d.k === 'qty' ? count(t.value) : t.value; keepTrade(); if (d.k === 'cond') drawSheet(); else tradeSum(); }
   else if (d.pick) { t.checked ? picked.add(d.pick) : picked.delete(d.pick); drawStockList(); document.querySelector(`[data-pick="${CSS.escape(d.pick)}"]`)?.focus(); }
   else if (d.f && sheet) { sheet.f[d.f] = t.type === 'checkbox' ? t.checked : t.value; if (sheet.kind === 'offer') offerSum(); if (sheet.kind === 'item') itemSum(); }
 });

@@ -24,8 +24,9 @@
 
   /* Sales with no known cost are counted as money taken but left out of profit. */
   function totals(sales, costs = 0) {
-    const t = { taken: 0, Cash: 0, Card: 0, Other: 0, fees: 0, cost: 0, cards: 0, noCost: 0, profit: 0 };
+    const t = { taken: 0, Cash: 0, Card: 0, Other: 0, fees: 0, cost: 0, cards: 0, noCost: 0, profit: 0, trades: 0, tradeCash: 0 };
     for (const s of sales) {
+      if (s.trade) { t.trades++; t.taken += Math.max(0, s.cash); if (s.pay === 'Cash') t.tradeCash += s.cash; t.profit += s.gain; continue; }
       t.fees += s.fee || 0;
       for (const l of s.lines) {
         t.taken += l.amt; t[s.pay] += l.amt; t.cards += l.qty;
@@ -35,6 +36,14 @@
     t.profit = t.profit - t.fees - costs;
     for (const k in t) t[k] = round(t[k]);
     return t;
+  }
+
+  /* A trade is not profit yet: the cards that come in take over the cost of the cards that went out, less any cash received.
+     Only cash beyond that cost is profit now. give: [{cost, qty}], cash: above 0 when they pay him, weights: value of each card coming in */
+  function tradeCosts(give, cash, weights) {
+    if (give.some(g => g.cost == null)) return { gain: 0, costs: weights.map(() => null) };
+    const left = round(give.reduce((s, g) => s + g.cost * g.qty, 0) - cash);
+    return { gain: left < 0 ? -left : 0, costs: split(Math.max(0, left), weights) };
   }
 
   /* What sellers answered, grouped by the offer as a share of market value. Open offers are not counted. */
@@ -47,5 +56,5 @@
     return { done: done.length, yes: yes.length, open: offers.length - done.length, bands,
       asked: avg(offers.map(o => share(o.ask, o)).filter(x => x != null)), paid: avg(yes.map(o => share(o.paid, o)).filter(x => x != null)) };
   }
-  root.ShowLogic = { split, lowest, cardFee, totals, offerStats, round };
+  root.ShowLogic = { split, lowest, cardFee, tradeCosts, totals, offerStats, round };
 })(typeof window === 'undefined' ? globalThis : window);
