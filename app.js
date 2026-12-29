@@ -14,7 +14,7 @@ const local = { get(k, d) { try { return JSON.parse(localStorage.getItem('st-' +
 const options = (list, now) => list.map(o => `<option${o === now ? ' selected' : ''}>${esc(o)}</option>`).join('');
 const plural = (n, w) => `${n.toLocaleString('en-US')} ${w}${n === 1 ? '' : 's'}`;
 
-const PRICE_FILE = 'prices.581415debe.bin';
+const PRICE_FILE = 'prices.581415debe.bin', SCAN_FILE = 'scan.7da0dc743a.bin';
 const START = { offerPct: 60, floorPct: 85, feePct: 2.6, feeFixed: .15 };
 let set = { ...START, ...local.get('set', {}) }, tab = local.get('tab', 'sell'), cat = null, meta = null, priceState = 'loading', sheet = null, fresh = null;
 let cart = local.get('cart', { lines: [], agreed: '' }), finds = { sell: '', stock: '' }, shown = 60;
@@ -125,7 +125,7 @@ function offerSheet(f) {
   return head(f.id ? 'Offer' : 'Log an offer', done ? 'These cards are in your stock, so the deal itself is locked. You can still change the note.' : '') +
   `<fieldset ${done ? 'disabled' : ''} style="border:0;padding:0;margin:0"><section><h2>Cards</h2><ul class="rows">${f.cards.map((c, i) => `<li><div><h3>${esc(c.name)}</h3><p>${esc([c.set, c.num, c.fin].filter(Boolean).join(', '))}</p></div><div class="amt"><b>${money(valueOf(c) == null ? null : valueOf(c) * c.qty)}</b></div>
       <div class="full cartline"><select data-cond="${i}" aria-label="Condition of ${esc(c.name)}">${options(CONDITIONS, c.cond)}</select><input data-qty="${i}" type="number" inputmode="numeric" min="1" value="${c.qty}" aria-label="How many ${esc(c.name)}"><button data-act="drop-card" data-i="${i}">Remove</button></div></li>`).join('')}</ul>
-    <div class="acts"><button data-act="offer-find">Add a card</button></div></section>
+    <div class="acts"><button class="go" data-act="offer-scan">Scan cards</button><button data-act="offer-find">Add by name</button></div></section>
   <div class="form">${f.cards.length ? '' : field('typed', 'Market value, if you don\'t list the cards', f.typed, 'full')}
     ${field('ask', 'They asked', f.ask)}${field('offer', 'Your offer', f.offer, '', v == null ? '' : (v * set.offerPct / 100).toFixed(2))}</div>
   <p class="q" id="offer-sum" style="margin:8px 0 14px"></p>
@@ -162,7 +162,7 @@ function deleteOffer(id) {
 
 /* ---------- stock ---------- */
 function viewStock() {
-  return `<button class="go big wide" data-act="add-card">Add a card</button><section style="margin-top:14px"><label class="lab" for="find-stock">Search your stock<input id="find-stock" type="search" autocomplete="off" autocorrect="off" placeholder="Name, set, number or box" value="${esc(finds.stock)}"></label><p class="q" id="stock-n" style="margin:8px 0"></p><ul class="rows" id="stock-list"></ul></section>`;
+  return `<button class="go big wide" data-act="scan-stock">Scan a card</button><div class="acts"><button data-act="add-card">Add by name or number</button></div><section style="margin-top:14px"><label class="lab" for="find-stock">Search your stock<input id="find-stock" type="search" autocomplete="off" autocorrect="off" placeholder="Name, set, number or box" value="${esc(finds.stock)}"></label><p class="q" id="stock-n" style="margin:8px 0"></p><ul class="rows" id="stock-list"></ul></section>`;
 }
 function drawStockList() {
   const l = inStock(finds.stock).sort((a, b) => (b.at || 0) - (a.at || 0)), n = l.reduce((s, i) => s + i.qty, 0);
@@ -193,20 +193,50 @@ async function saveItem(b) {
   const sameCost = old && typeof f.cost === 'number';
   const it = { got: day(), at: Date.now(), src: '', ...f, id: f.id || Data.id(), name: f.name.trim(), qty: count(f.qty), cost: sameCost ? f.cost : amount(f.cost), ask: amount(f.ask), floor: amount(f.floor), manual: amount(f.manual), loc: f.loc.trim() };
   b.disabled = true; local.set('loc', it.loc);
-  if (await save([['put', 'items', it]], f.id ? 'Saved.' : `${it.name} added.`)) { if (f.id || !sheet.back) closeSheet(); else openSheet('find', { q: '', to: 'stock' }); } else b.disabled = false;
+  if (await save([['put', 'items', it]], f.id ? 'Saved.' : `${it.name} added.`)) { if (f.id || !sheet.back) closeSheet(); else openSheet(sheet.back, { q: '', to: 'stock' }); } else b.disabled = false;
 }
 
 /* ---------- card search ---------- */
 function findSheet(f) {
-  return head('Find a card', cat ? 'On iPhone you can also hold a finger on the box and choose Scan Text, then point the camera at the card\'s number.' : 'The price list is not open, so search is off.') +
-    `<input id="q" type="search" autocomplete="off" autocorrect="off" placeholder="charizard 199/165" aria-label="Card to find" value="${esc(f.q)}"><ul class="rows" id="hits" style="margin-top:10px"></ul><div class="acts"><button data-act="own-card">Type it in myself</button></div>`;
+  return head('Find a card', cat ? 'Type a name, a number, or both.' : 'The price list is not open, so search is off.') +
+    `<input id="q" type="search" autocomplete="off" autocorrect="off" placeholder="charizard 199/165" aria-label="Card to find" value="${esc(f.q)}"><ul class="rows" id="hits" style="margin-top:10px"></ul><div class="acts"><button data-act="to-scan">Scan instead</button><button data-act="own-card">Type it in myself</button></div>`;
 }
-function drawHits() { const l = lookup(sheet.f.q); $('hits').innerHTML = l.map(c => { const id = esc(c.id); return `<li><div><h3>${esc(c.name)}</h3><p>${esc([c.set.n, numberOf(c), c.sealed ? '' : c.rarity].filter(Boolean).join(', '))}</p></div><span></span><div class="full acts" style="margin:4px 0 0">${c.vars.map(v => `<button data-act="pick" data-id="${id}" data-fin="${esc(v.label)}">${esc(v.label)} ${v.price == null ? '' : money(v.price)}</button>`).join('')}</div></li>`; }).join('') || (cat && sheet.f.q.trim().length > 1 ? '<li><p class="full">No card found. Try fewer words, or the number such as 199/165.</p></li>' : ''); }
+const hitRows = l => l.map(c => { const id = esc(c.id); return `<li><div><h3>${esc(c.name)}</h3><p>${esc([c.set.n, numberOf(c), c.sealed ? '' : c.rarity].filter(Boolean).join(', '))}</p></div><span></span><div class="full acts" style="margin:4px 0 0">${c.vars.map(v => `<button data-act="pick" data-id="${id}" data-fin="${esc(v.label)}">${esc(v.label)} ${v.price == null ? '' : money(v.price)}</button>`).join('')}</div></li>`; }).join('');
+function drawHits() { $('hits').innerHTML = hitRows(lookup(sheet.f.q)) || (cat && sheet.f.q.trim().length > 1 ? '<li><p class="full">No card found. Try fewer words, or the number such as 199/165.</p></li>' : ''); }
 function pick(card) {
-  const { to, back } = sheet.f;
-  if (to === 'offer') { back.cards.push({ ...card, qty: 1 }); return openSheet('offer', back); }
-  openSheet('item', { ...card, qty: 1, cost: '', ask: '', floor: '', manual: '', loc: local.get('loc', ''), note: '' }, true);
+  const { to, back } = sheet.f, scan = sheet.kind === 'scan';
+  if (to === 'offer') { const same = back.cards.find(c => c.cid && c.cid === card.cid && c.fin === card.fin && c.cond === card.cond); if (same) same.qty++; else back.cards.push({ ...card, qty: 1 }); if (!scan) return openSheet('offer', back); openSheet('scan', { to, back }); return say(`${card.name} added to the offer.`); }
+  openSheet('item', { ...card, qty: 1, cost: '', ask: '', floor: '', manual: '', loc: local.get('loc', ''), note: '' }, scan ? 'scan' : 'find');
 }
+
+/* ---------- scanning ---------- */
+let camera = null, scanNo = 0;
+const stopCamera = () => { scanNo++; camera?.stop(); camera = null; };
+function scanSheet(f) {
+  const n = f.back?.cards.reduce((a, c) => a + c.qty, 0) || 0, l = (f.ids || []).map(i => cat?.byId.get(i)).filter(Boolean), done = f.to === 'offer' ? `<button data-act="scan-done">Done, ${plural(n, 'card')} in this offer</button>` : '';
+  if (f.ids) return head(!l.length ? 'No match' : f.sure ? (l.length > 1 ? 'Which one is it?' : l[0].name) : 'Closest matches', f.sure ? 'Scanning goes by the picture only. Check that the set and number match your card, and that it is in English, then pick the version.' : 'I am not sure about these. Pick one only if the name, set and number match.') +
+    `<ul class="rows">${hitRows(l)}</ul><div class="acts"><button data-act="scan-again">Scan again</button><button data-act="scan-find">Search by name</button>${done}</div>`;
+  return head('Scan a card') + `<div class="cam"><video id="video" playsinline muted autoplay></video><i aria-hidden="true"></i></div><p id="scan-say" role="status">Starting the camera.</p>
+    <div class="acts">${done}<button data-act="scan-near" id="scan-near" hidden>Show closest matches</button><button data-act="scan-photo">Use a photo</button><button data-act="scan-find">Search by name</button></div>
+    <p class="q" style="margin-top:12px">Lay the card flat on a plain surface and fill the yellow frame, away from glare. Some promos and trainer kit cards can't be scanned yet, so search for those by name.</p>`;
+}
+const scanSay = t => { if ($('scan-say')) $('scan-say').textContent = t; };
+const scanned = (f, r) => { stopCamera(); openSheet('scan', { ...f, ids: (r.sure ? r.same : r.list).slice(0, 8), sure: r.sure }); };
+async function runScan() {
+  const f = sheet.f, me = ++scanNo, mine = () => me === scanNo && sheet?.f === f;
+  if (!cat) return scanSay('Open your price list first, under Backup.');
+  try { scanSay('Getting ready.'); await Camera.start(SCAN_FILE); } catch { if (mine()) scanSay('Scanning could not load. Connect to the internet once, then try again.'); return; }
+  if (!mine()) return;
+  try { const c = await Camera.live($('video'), r => { camera = null; if (mine()) scanned(f, r); }); if (!mine()) return c.stop(); camera = c; scanSay('Hold the card steady inside the frame.'); }
+  catch (e) { if (mine()) scanSay(e?.name === 'NotAllowedError' ? 'The camera is blocked. Allow it for this app in your phone\'s settings, or use a photo.' : 'The camera is not available here. Use a photo instead.'); return; }
+  setTimeout(() => { if (mine() && camera) { $('scan-near').hidden = false; scanSay('Still looking. Try moving closer, or away from glare.'); } }, 5000);
+}
+async function scanPhoto(file) {
+  const f = sheet?.kind === 'scan' ? sheet.f : null; if (!f) return; stopCamera(); scanSay('Reading the photo.');
+  if (!cat) return scanSay('Open your price list first, under Backup.');
+  try { await Camera.start(SCAN_FILE); const r = await Camera.photo(file); if (sheet?.f === f) scanned(f, r); } catch { scanSay('That photo could not be read. Try another one.'); }
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) { if (camera) stopCamera(); } else if (sheet?.kind === 'scan' && !sheet.f.ids && !camera) runScan(); });
 
 /* ---------- shows ---------- */
 const showCosts = s => (s.fee || 0) + (s.costs || 0);
@@ -274,13 +304,13 @@ const head = (t, s) => `<div class="dh"><div><h2 id="dlg-title">${esc(t)}</h2>${
 const looseSheet = f => head('Sell something not in stock') + `<div class="form"><label class="full">What is it?<input data-f="name" autocomplete="off" value="${esc(f.name)}"></label>${field('price', 'Price', f.price)}${field('cost', 'You paid, if you know', f.cost)}</div><p class="bad" id="bad" hidden></p><div class="acts"><button class="go big" data-act="save-loose">Add to sale</button></div>`;
 const askSheet = f => head(f.title) + `<p>${esc(f.text)}</p><div class="acts"><button class="go big" data-act="yes">${esc(f.yes)}</button><button data-act="close">Cancel</button></div>`;
 const pastSheet = f => { const s = D.shows.find(x => x.id === f.id); return s ? head(s.name, nice(s.date)) + showBox(s) + `<div class="acts" style="margin-bottom:16px"><button data-act="edit-show" data-id="${esc(s.id)}">Edit fee and costs</button>${showNow() ? '' : `<button data-act="reopen" data-id="${esc(s.id)}">Reopen</button>`}</div><ul class="rows">${salesOf(s).sort((a, b) => b.at - a.at).map(saleRow).join('')}</ul>` : ''; };
-const SHEETS = { offer: offerSheet, item: itemSheet, find: findSheet, show: showSheet, loose: looseSheet, ask: askSheet, past: pastSheet };
-function openSheet(kind, f, back) { sheet = { kind, f, back }; drawSheet(); if (!$('dlg').open) $('dlg').showModal(); $('dlg').scrollTop = 0; if (kind === 'find') $('q').focus(); }
+const SHEETS = { offer: offerSheet, item: itemSheet, find: findSheet, show: showSheet, loose: looseSheet, ask: askSheet, past: pastSheet, scan: scanSheet };
+function openSheet(kind, f, back) { stopCamera(); sheet = { kind, f, back }; drawSheet(); if (!$('dlg').open) $('dlg').showModal(); $('dlg').scrollTop = 0; if (kind === 'find') $('q').focus(); if (kind === 'scan' && !f.ids) runScan(); }
 function drawSheet() { const y = $('dlg').scrollTop; document.body.append($('toast')); $('dlg').innerHTML = SHEETS[sheet.kind](sheet.f); if (sheet.kind === 'offer') offerSum(); if (sheet.kind === 'item') itemSum(); if (sheet.kind === 'find') drawHits(); $('dlg').scrollTop = y; }
 const closeSheet = () => { $('dlg').close(); };
 const ask = (title, text, yes, run) => openSheet('ask', { title, text, yes, run });
 const complain = t => { $('bad').textContent = t; $('bad').hidden = false; $('bad').scrollIntoView({ block: 'nearest' }); };
-$('dlg').addEventListener('close', () => { sheet = null; document.body.append($('toast')); });
+$('dlg').addEventListener('close', () => { stopCamera(); sheet = null; document.body.append($('toast')); });
 
 /* ---------- drawing ---------- */
 const VIEWS = { sell: ['Sell', viewSell], offers: ['Offers', viewOffers], stock: ['Stock', viewStock], day: ['Shows', viewDay], more: ['Backup', viewMore] };
@@ -303,7 +333,7 @@ function go(t) { tab = t; local.set('tab', t); shown = 60; draw(); scrollTo(0, 0
 
 /* ---------- presses ---------- */
 const ACTS = {
-  close: closeSheet, more() { shown += 60; draw(); },
+  close() { const f = sheet?.f; if (f?.to === 'offer' || sheet?.kind === 'own') return openSheet('offer', f.back); closeSheet(); }, more() { shown += 60; draw(); },
   cart: b => addToCart(D.items.find(x => x.id === b.dataset.id)),
   uncart(b) { cart.lines.splice(+b.dataset.i, 1); cart.agreed = ''; keepCart(); draw(); },
   less(b) { const l = cart.lines[+b.dataset.i]; if (l.qty > 1) l.qty--; else cart.lines.splice(+b.dataset.i, 1); cart.agreed = ''; keepCart(); draw(); },
@@ -319,6 +349,10 @@ const ACTS = {
   'drop-card'(b) { sheet.f.cards.splice(+b.dataset.i, 1); drawSheet(); },
   result(b) { sheet.f.result = b.dataset.k; drawSheet(); },
   'save-offer': saveOffer, 'del-offer': () => deleteOffer(sheet.f.id),
+  'scan-stock': () => openSheet('scan', { to: 'stock' }), 'offer-scan': () => openSheet('scan', { to: 'offer', back: sheet.f }),
+  'to-scan'() { const { to, back } = sheet.f; openSheet('scan', { to, back }); }, 'scan-again'() { const { to, back } = sheet.f; openSheet('scan', { to, back }); },
+  'scan-find'() { const { to, back } = sheet.f; openSheet('find', { q: '', to, back }); }, 'scan-done': () => openSheet('offer', sheet.f.back),
+  'scan-near'() { const r = camera?.latest(); if (r) scanned(sheet.f, { ...r, sure: false }); }, 'scan-photo': () => $('photo-file').click(),
   'add-card': () => openSheet('find', { q: '', to: 'stock' }),
   pick(b) { pick(fromCard(cat.byId.get(b.dataset.id), b.dataset.fin)); },
   'own-card'() { if (sheet.f.to !== 'offer') return pick({ cid: '', name: sheet.f.q, num: '', set: '', fin: '', cond: 'Near Mint', manual: null }); openSheet('own', { name: sheet.f.q, value: '', back: sheet.f.back }); },
@@ -351,6 +385,7 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => { const k = e.target.dataset.set, v = parseFloat(e.target.value);
   if (k) { if (Number.isFinite(v) && v >= 0 && v <= 100) { set[k] = v; local.set('set', set); say('Saved.'); } else say('Enter a number from 0 to 100.'); e.target.value = set[k]; }
+  if (e.target.id === 'photo-file') { const f = e.target.files[0]; e.target.value = ''; if (f) scanPhoto(f); }
   if (e.target.id === 'restore-file') { const f = e.target.files[0]; e.target.value = ''; if (f) restore(f); } });
 
 /* ---------- start ---------- */
