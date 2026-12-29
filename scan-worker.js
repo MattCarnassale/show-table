@@ -11,6 +11,6 @@ onmessage = e => {
     }
     const im = CardScan.planes(m.px, m.w, m.h); let best;
     for (const box of m.boxes) { const r = S.find(im, box); if (!best || r.score > best.score) best = r; }
-    postMessage({ job: m.job, sure: best.score >= .7 && best.gap >= .1, gap: best.gap, same: best.list.slice(0, best.art).map(x => ids[x.i]), list: best.list.map(x => ids[x.i]) });
+    postMessage({ job: m.job, sure: best.score >= .75 && best.gap >= .08, gap: best.gap, same: best.list.slice(0, best.art).map(x => ids[x.i]), list: best.list.map(x => ids[x.i]) });
   } catch (x) { postMessage({ job: m.job, error: String(x) }); }
 };

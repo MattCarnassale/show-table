@@ -14,7 +14,7 @@ const local = { get(k, d) { try { return JSON.parse(localStorage.getItem('st-' +
 const options = (list, now) => list.map(o => `<option${o === now ? ' selected' : ''}>${esc(o)}</option>`).join('');
 const plural = (n, w) => `${n.toLocaleString('en-US')} ${w}${n === 1 ? '' : 's'}`;
 
-const PRICE_FILE = 'prices.581415debe.bin', SCAN_FILE = 'scan.7da0dc743a.bin';
+const PRICE_FILE = 'prices.581415debe.bin', SCAN_FILE = 'scan.01a752ed34.bin';
 const START = { offerPct: 60, floorPct: 85, feePct: 2.6, feeFixed: .15 };
 let set = { ...START, ...local.get('set', {}) }, tab = local.get('tab', 'sell'), cat = null, meta = null, priceState = 'loading', sheet = null, fresh = null;
 let cart = local.get('cart', { lines: [], agreed: '' }), finds = { sell: '', stock: '' }, shown = 60;

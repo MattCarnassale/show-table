@@ -59,6 +59,13 @@
     const score = (v, i) => { let s = 0, o = i * D; for (let d = 0; d < D; d++) s += v[d] * rows[o + d]; return s * norm[i]; };
     const alike = (a, b) => { let s = 0, x = a * D, y = b * D; for (let d = 0; d < D; d++) s += rows[x + d] * rows[y + d]; return s * norm[a] * norm[b]; };
 
+    /* Still shaped like a card? Without this, a badly fitting card can win by stretching the frame. */
+    const len = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    function cardlike([a, b, c, d], box) {
+      const t = len(a, b), r = len(b, c), m = len(c, d), l = len(d, a), w = (t + m) / 2, h = (l + r) / 2, tall = h / w * 63 / 88;
+      return tall > .9 && tall < 1.1 && t / m > .85 && t / m < 1.18 && l / r > .85 && l / r < 1.18 && w > box.w * .7 && w < box.w * 1.2;
+    }
+
     /* box: where the card should be, {x,y,w,h}. Returns {list: [{i, s}] best first, sure, art: how many of the first entries share the winner's picture} */
     function find(im, box, wide = true) {
       const best = new Float32Array(n).fill(-1), tries = [], cx = box.x + box.w / 2, cy = box.y + box.h / 2;
@@ -79,7 +86,7 @@
         let q = st.q, now = st.top, id = st.at;
         for (const step of [.05, .025, .012]) for (let round = 0; round < 2; round++) { let moved = false;
           for (const part of PARTS) for (const [mx, my] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-            const z = q.map((c, i) => part.includes(i) ? [c[0] + mx * step * box.w, c[1] + my * step * box.w] : c), s = score(describe(im, z), id);
+            const z = q.map((c, i) => part.includes(i) ? [c[0] + mx * step * box.w, c[1] + my * step * box.w] : c); if (!cardlike(z, box)) continue; const s = score(describe(im, z), id);
             if (s > now) { now = s; q = z; moved = true; }
           } if (!moved) break; }
         const v = describe(im, q); for (const i of short) { const s = score(v, i); if (s > final.get(i)) final.set(i, s); }
