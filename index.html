@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Show table</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Show table">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<meta name="format-detection" content="telephone=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header><div class="in"><h1 id="title">Show table</h1><p id="sub"></p></div></header>
+<main class="in">
+  <div id="banner"></div>
+  <div id="view"></div>
+</main>
+<nav aria-label="Sections"><div>
+  <button id="nav-sell" data-tab="sell">Sell</button>
+  <button id="nav-offers" data-tab="offers">Offers</button>
+  <button id="nav-stock" data-tab="stock">Stock</button>
+  <button id="nav-day" data-tab="day">Shows</button>
+  <button id="nav-more" data-tab="more">Backup</button>
+</div></nav>
+<dialog id="dlg" aria-labelledby="dlg-title"></dialog>
+<div id="toast" role="status" hidden><span></span><button id="undo" hidden>Undo</button></div>
+<input id="restore-file" type="file" accept=".json,application/json" hidden>
+<script src="match.js"></script>
+<script src="logic.js"></script>
+<script src="data.js"></script>
+<script src="prices.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
