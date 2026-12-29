@@ -47,3 +47,6 @@ a{color:var(--link)}ol{padding-left:22px;margin:0 0 10px}
 .pay button{flex:1 1 80px;padding-inline:4px}
 .cam{position:relative;background:#000;border-radius:12px;overflow:hidden;aspect-ratio:3/4;max-height:60vh;margin:0 auto 12px}
 .cam video{width:100%;height:100%;object-fit:cover;display:block}.cam i{position:absolute;left:14%;right:14%;top:50%;aspect-ratio:63/88;transform:translateY(-50%);border:3px solid var(--go);border-radius:4.5%/3.3%}
+.with{display:flex;gap:12px;align-items:center}.with>div{flex:1}
+.card{flex:none;width:48px;height:67px;border-radius:4px;background:var(--tint);object-fit:cover;display:block}.hit .card{width:76px;height:106px}.card.large{width:126px;height:176px;border-radius:7px;margin:0 auto 14px}
+.card.gone{visibility:hidden}.card.large.gone{display:none}

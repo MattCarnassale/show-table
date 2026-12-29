@@ -14,7 +14,7 @@ const local = { get(k, d) { try { return JSON.parse(localStorage.getItem('st-' +
 const options = (list, now) => list.map(o => `<option${o === now ? ' selected' : ''}>${esc(o)}</option>`).join('');
 const plural = (n, w) => `${n.toLocaleString('en-US')} ${w}${n === 1 ? '' : 's'}`;
 
-const PRICE_FILE = 'prices.581415debe.bin', SCAN_FILE = 'scan.01a752ed34.bin';
+const PRICE_FILE = 'prices.74c4e49608.bin', SCAN_FILE = 'scan.01a752ed34.bin';
 const START = { offerPct: 60, floorPct: 85, feePct: 2.6, feeFixed: .15 };
 let set = { ...START, ...local.get('set', {}) }, tab = local.get('tab', 'sell'), cat = null, meta = null, priceState = 'loading', sheet = null, fresh = null;
 let cart = local.get('cart', { lines: [], agreed: '' }), finds = { sell: '', stock: '' }, shown = 60;
@@ -28,6 +28,9 @@ const low = it => L.lowest(it, valueOf(it), set.floorPct);
 const about = it => [it.set, it.num, it.fin, it.cond].filter(Boolean).join(', ');
 const mainOf = c => c.vars[cat.variant(c)]?.label || '';
 const fromCard = (c, fin) => ({ cid: c.id, name: c.name, num: numberOf(c), set: c.set.n, fin: fin || mainOf(c), cond: 'Near Mint', manual: null });
+/* Pictures come from TCGdex, a free card database. The service worker keeps each one that has been shown. */
+const pic = (c, big) => { const at = c && !c.sealed && !meta.nopic.has(c.id) && meta.pics[c.set.id]; return at ? `<img class="card${big ? ' large' : ''}" alt="" crossorigin="anonymous" loading="lazy" width="63" height="88" src="https://assets.tcgdex.net/en/${esc(at + '/' + encodeURIComponent(c.id.slice(c.set.id.length + 1)))}/low.webp">` : big ? '' : '<span class="card"></span>'; };
+document.addEventListener('error', e => { if (e.target.matches?.('img.card')) e.target.classList.add('gone'); }, true);
 const showNow = () => D.shows.find(s => !s.end);
 function lookup(q, max = 30) {
   if (!cat || q.trim().length < 2) return [];
@@ -77,7 +80,7 @@ function viewSell() {
 }
 function drawSellHits() {
   const l = inStock(finds.sell).sort((a, b) => (b.at || 0) - (a.at || 0)), n = 30;
-  $('sell-hits').innerHTML = l.slice(0, n).map(it => { const f = low(it), v = valueOf(it); return `<li><div><h3>${esc(it.name)}</h3><p>${esc(about(it))}</p><p>${it.qty} in stock${it.loc ? ', ' + esc(it.loc) : ''}</p></div>
+  $('sell-hits').innerHTML = l.slice(0, n).map(it => { const f = low(it), v = valueOf(it); return `<li><div class="with">${pic(cardOf(it))}<div><h3>${esc(it.name)}</h3><p>${esc(about(it))}</p><p>${it.qty} in stock${it.loc ? ', ' + esc(it.loc) : ''}</p></div></div>
     <div class="amt"><b>${money(it.ask ?? v)}</b><small>Lowest ${f.v == null ? 'not set' : money(f.v)}</small></div><button class="go full" data-act="cart" data-id="${esc(it.id)}">Add to sale</button></li>`; }).join('')
     || `<li><p class="full">${D.items.length ? 'Nothing in your stock matches.' : 'Your stock is empty. Add cards under Stock, or sell something not in stock.'}</p></li>`;
   if (l.length > n) $('sell-hits').insertAdjacentHTML('beforeend', `<li><p class="full">${l.length - n} more. Type to narrow the list.</p></li>`);
@@ -123,7 +126,7 @@ const newOffer = () => ({ who: '', where: showNow() ? 'Card show' : local.get('w
 function offerSheet(f) {
   const done = f.stocked, v = offerValue(f);
   return head(f.id ? 'Offer' : 'Log an offer', done ? 'These cards are in your stock, so the deal itself is locked. You can still change the note.' : '') +
-  `<fieldset ${done ? 'disabled' : ''} style="border:0;padding:0;margin:0"><section><h2>Cards</h2><ul class="rows">${f.cards.map((c, i) => `<li><div><h3>${esc(c.name)}</h3><p>${esc([c.set, c.num, c.fin].filter(Boolean).join(', '))}</p></div><div class="amt"><b>${money(valueOf(c) == null ? null : valueOf(c) * c.qty)}</b></div>
+  `<fieldset ${done ? 'disabled' : ''} style="border:0;padding:0;margin:0"><section><h2>Cards</h2><ul class="rows">${f.cards.map((c, i) => `<li><div class="with">${pic(cardOf(c))}<div><h3>${esc(c.name)}</h3><p>${esc([c.set, c.num, c.fin].filter(Boolean).join(', '))}</p></div></div><div class="amt"><b>${money(valueOf(c) == null ? null : valueOf(c) * c.qty)}</b></div>
       <div class="full cartline"><select data-cond="${i}" aria-label="Condition of ${esc(c.name)}">${options(CONDITIONS, c.cond)}</select><input data-qty="${i}" type="number" inputmode="numeric" min="1" value="${c.qty}" aria-label="How many ${esc(c.name)}"><button data-act="drop-card" data-i="${i}">Remove</button></div></li>`).join('')}</ul>
     <div class="acts"><button class="go" data-act="offer-scan">Scan cards</button><button data-act="offer-find">Add by name</button></div></section>
   <div class="form">${f.cards.length ? '' : field('typed', 'Market value, if you don\'t list the cards', f.typed, 'full')}
@@ -167,7 +170,7 @@ function viewStock() {
 function drawStockList() {
   const l = inStock(finds.stock).sort((a, b) => (b.at || 0) - (a.at || 0)), n = l.reduce((s, i) => s + i.qty, 0);
   $('stock-n').textContent = D.items.length ? `${plural(n, 'card')}, ${money(l.reduce((s, i) => s + (valueOf(i) || 0) * i.qty, 0))} at market value` : 'Nothing in stock yet.';
-  $('stock-list').innerHTML = l.slice(0, shown).map(it => { const f = low(it), v = valueOf(it); return `<li><div><button class="name" data-act="edit" data-id="${esc(it.id)}">${esc(it.name)}</button><p>${esc(about(it))}</p><p>${it.qty} in stock${it.loc ? ', ' + esc(it.loc) : ''}</p></div><div class="amt"><b>${money(v)}</b><small>Lowest ${f.v == null ? 'not set' : money(f.v)}</small><small>${it.cost == null ? 'No cost' : 'Paid ' + money(it.cost)}</small></div></li>`; }).join('')
+  $('stock-list').innerHTML = l.slice(0, shown).map(it => { const f = low(it), v = valueOf(it); return `<li><div class="with">${pic(cardOf(it))}<div><button class="name" data-act="edit" data-id="${esc(it.id)}">${esc(it.name)}</button><p>${esc(about(it))}</p><p>${it.qty} in stock${it.loc ? ', ' + esc(it.loc) : ''}</p></div></div><div class="amt"><b>${money(v)}</b><small>Lowest ${f.v == null ? 'not set' : money(f.v)}</small><small>${it.cost == null ? 'No cost' : 'Paid ' + money(it.cost)}</small></div></li>`; }).join('')
     + (l.length > shown ? '<li><button class="full" data-act="more">Show more</button></li>' : '');
 }
 const field = (k, t, v, cls = '', ph = '') => `<label class="${cls}">${esc(t)}<input data-f="${k}" inputmode="decimal" autocomplete="off" placeholder="${esc(ph)}" value="${esc(v)}"></label>`;
@@ -175,7 +178,7 @@ function versions(c, now) { const have = c ? c.vars.map(v => v.label) : [], rest
   return (c ? '' : '<option value="">Not set</option>') + (c ? c.vars.map(v => `<option value="${esc(v.label)}"${v.label === now ? ' selected' : ''}>${esc(v.label)}, ${money(v.price)}</option>`).join('') : '') + (c?.sealed ? '' : options(rest, now)); }
 function itemSheet(f) {
   const c = cardOf(f);
-  return head(f.id ? f.name : c ? 'Add ' + f.name : 'Add a card', f.cid ? [f.set, f.num].filter(Boolean).join(', ') : '') + `<div class="form">
+  return head(f.id ? f.name : c ? 'Add ' + f.name : 'Add a card', f.cid ? [f.set, f.num].filter(Boolean).join(', ') : '') + pic(c, true) + `<div class="form">
     ${f.cid ? '' : `<label class="full">Card name<input data-f="name" autocomplete="off" value="${esc(f.name)}"></label><label>Set<input data-f="set" value="${esc(f.set)}"></label><label>Number<input data-f="num" value="${esc(f.num)}"></label>`}
     <label class="full">Version<select data-f="fin">${versions(c, f.fin)}</select></label><label>Condition<select data-f="cond">${options(CONDITIONS, f.cond)}</select></label>
     <label>How many<input data-f="qty" type="number" inputmode="numeric" min="1" value="${esc(f.qty)}"></label>
@@ -201,7 +204,7 @@ function findSheet(f) {
   return head('Find a card', cat ? 'Type a name, a number, or both.' : 'The price list is not open, so search is off.') +
     `<input id="q" type="search" autocomplete="off" autocorrect="off" placeholder="charizard 199/165" aria-label="Card to find" value="${esc(f.q)}"><ul class="rows" id="hits" style="margin-top:10px"></ul><div class="acts"><button data-act="to-scan">Scan instead</button><button data-act="own-card">Type it in myself</button></div>`;
 }
-const hitRows = l => l.map(c => { const id = esc(c.id); return `<li><div><h3>${esc(c.name)}</h3><p>${esc([c.set.n, numberOf(c), c.sealed ? '' : c.rarity].filter(Boolean).join(', '))}</p></div><span></span><div class="full acts" style="margin:4px 0 0">${c.vars.map(v => `<button data-act="pick" data-id="${id}" data-fin="${esc(v.label)}">${esc(v.label)} ${v.price == null ? '' : money(v.price)}</button>`).join('')}</div></li>`; }).join('');
+const hitRows = l => l.map(c => { const id = esc(c.id); return `<li><div class="with hit">${pic(c)}<div><h3>${esc(c.name)}</h3><p>${esc([c.set.n, numberOf(c), c.sealed ? '' : c.rarity].filter(Boolean).join(', '))}</p></div></div><span></span><div class="full acts" style="margin:4px 0 0">${c.vars.map(v => `<button data-act="pick" data-id="${id}" data-fin="${esc(v.label)}">${esc(v.label)} ${v.price == null ? '' : money(v.price)}</button>`).join('')}</div></li>`; }).join('');
 function drawHits() { $('hits').innerHTML = hitRows(lookup(sheet.f.q)) || (cat && sheet.f.q.trim().length > 1 ? '<li><p class="full">No card found. Try fewer words, or the number such as 199/165.</p></li>' : ''); }
 function pick(card) {
   const { to, back } = sheet.f, scan = sheet.kind === 'scan';
@@ -392,7 +395,7 @@ document.addEventListener('change', e => { const k = e.target.dataset.set, v = p
 async function openPrices(loud) {
   const code = CODE(); if (!code) { priceState = 'code'; draw(); return; }
   priceState = 'loading';
-  try { const r = await fetch(PRICE_FILE); if (!r.ok) throw new Error('net'); const p = await Prices.unlock(await r.arrayBuffer(), code); meta = p.meta; cat = CardMatch.Catalog(p.cards, p.meta.sets); priceState = 'open'; if (loud) say('Prices are open.'); }
+  try { const r = await fetch(PRICE_FILE); if (!r.ok) throw new Error('net'); const p = await Prices.unlock(await r.arrayBuffer(), code); meta = p.meta; meta.nopic = new Set(meta.nopic); cat = CardMatch.Catalog(p.cards, p.meta.sets); priceState = 'open'; if (loud) say('Prices are open.'); }
   catch (e) { priceState = e.code === 'wrong' ? 'code' : 'missing'; if (loud) say(e.code === 'wrong' ? 'That code did not work.' : 'The price list could not load. Check your connection.'); }
   if (sheet?.kind === 'find') drawHits(); draw();
 }
